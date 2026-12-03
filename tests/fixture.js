@@ -4,7 +4,7 @@ const Seed = require('../js/seed.js');
 module.exports = function fixture() {
   const s = Seed.create();
   const U = o => Object.assign({ updated: 0 }, o);
-  s.settings = Object.assign({}, s.settings, { payday: 13, expectedIncome: 4000000 });
+  s.settings = Object.assign({}, s.settings, { payday: 13, expectedIncome: 4000000, useBudgets: true });
   s.accounts.push(U({ id: 'seguro', name: 'Bolsillo Seguro', kind: 'pocket', locked: true, opening: 0 }));
   s.categories.push(U({ id: 'seguro', group: 'surv', name: 'Seguro', budget: 600000 }));
   Object.assign(s.categories.find(c => c.id === 'gasolina'), { budget: 160000 });

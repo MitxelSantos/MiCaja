@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Mi Caja</title>
-<meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d1511" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f0e8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mi Caja">
@@ -77,6 +76,24 @@
 })();
 </script>
 <link rel="stylesheet" href="styles.css">
+<script>
+/* Apariencia: se aplica antes de dibujar para que no parpadee. Se guarda por teléfono. */
+(function () {
+  var root = document.documentElement, DEF = { mc_theme: 'auto', mc_palette: 'bosque' }, mem = {};
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function get(k) { try { return localStorage.getItem(k) || DEF[k]; } catch (e) { return mem[k] || DEF[k]; } }
+  function apply() {
+    var mode = get('mc_theme');
+    root.setAttribute('data-mode', mode === 'dark' || (mode === 'auto' && mq && mq.matches) ? 'dark' : 'light');
+    root.setAttribute('data-palette', get('mc_palette'));
+    var bg = getComputedStyle(root).getPropertyValue('--bg').trim(), meta = document.querySelector('meta[name=theme-color]');
+    if (bg && meta) meta.setAttribute('content', bg);
+  }
+  window.mcTheme = { get: get, apply: apply, set: function (k, v) { mem[k] = v; try { localStorage.setItem(k, v); } catch (e) { } apply(); } };
+  if (mq) { if (mq.addEventListener) mq.addEventListener('change', apply); else if (mq.addListener) mq.addListener(apply); }
+  apply();
+})();
+</script>
 </head>
 <body>
 <div id="app"><p style="text-align:center;opacity:.6;padding:40px 0">Cargando Mi Caja…</p></div>
@@ -85,7 +102,7 @@
   <button data-act="tab" data-t="mov"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v14m0 0-3-3m3 3 3-3M17 20V6m0 0-3 3m3-3 3 3"/></svg><span>Movimientos</span></button>
   <button class="fab" data-act="new" aria-label="Registrar"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></b></button>
   <button data-act="tab" data-t="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9zM15 3.5V9h5.5A9 9 0 0 0 15 3.5z"/></svg><span>Plan</span></button>
-  <button data-act="tab" data-t="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg><span>Más</span></button>
+  <button data-act="tab" data-t="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span>Configurar</span></button>
 </nav>
 <div id="toast" role="status"></div>
 <script src="js/version.js"></script>

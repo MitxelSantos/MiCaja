@@ -240,18 +240,21 @@
     for (const id of Object.keys(need)) {
       if (bals[id] != null && bals[id] < need[id].sum) out.push({ key: 'fund:' + id, level: need[id].near ? 'danger' : 'warn', msg: `${accName(state, id)} tiene ${money(bals[id])} y faltan ${money(need[id].sum - bals[id])} para cubrir los pagos pendientes del ciclo (${money(need[id].sum)}).` });
     }
-    const sm = cycleSummary(state, today);
-    for (const r of sm.rows) {
+    // Sin presupuestos activados solo se registra y se compara: no se alerta por categoría.
+    const rows = state.settings.useBudgets ? cycleSummary(state, today).rows : [];
+    for (const r of rows) {
       if (!(r.budget > 0)) continue;
       const ref = r.auto ? 'tu promedio' : 'el presupuesto';
       if (r.spent > r.budget * (r.auto ? 1.2 : 1)) out.push({ key: 'over:' + r.key, level: 'danger', msg: `${r.name}: ${money(r.spent)} vs ${ref} de ${money(r.budget)} (${pctStr(r.pct)}) — ${r.auto ? 'más de 20% por encima' : 'presupuesto superado'}.` });
       else if (r.pct >= (r.auto ? 1 : 0.85) && r.group !== 'debt') out.push({ key: 'over:' + r.key, level: 'warn', msg: `${r.name} va en ${pctStr(r.pct)} de ${ref} (${money(r.spent)} de ${money(r.budget)}).` });
     }
     const pr = projection(state, today);
-    if (state.setupDone && pr.income > 0 && pr.projectedSavings < pr.goal) out.push({ key: 'savings', level: 'danger', msg: `Ahorro proyectado del ciclo ${money(pr.projectedSavings)} < meta ${money(pr.goal)}. Estás ${money(pr.goal - pr.projectedSavings)} por debajo.` });
+    if (state.setupDone && pr.income > 0 && pr.projectedSavings < pr.goal) out.push({ key: 'savings', level: 'danger', msg: pr.goal
+      ? `Ahorro proyectado del ciclo ${money(pr.projectedSavings)} < meta ${money(pr.goal)}. Estás ${money(pr.goal - pr.projectedSavings)} por debajo.`
+      : `A este ritmo gastarías ${money(-pr.projectedSavings)} más que tu ingreso del ciclo.` });
     if (state.setupDone) {
       const last = (state.cuadres || []).filter(c => !c.deleted).map(c => c.date).sort().pop() || state.setupDate;
-      if (last && diffDays(last, today) > 7) out.push({ key: 'cuadre', level: 'info', act: 'cuadre', msg: `Hace ${diffDays(last, today)} días no cuadras saldos reales. Haz el cuadre en Más → Cuadre.` });
+      if (last && diffDays(last, today) > 7) out.push({ key: 'cuadre', level: 'info', act: 'cuadre', msg: `Hace ${diffDays(last, today)} días no cuadras saldos reales. Haz el cuadre en Configurar → Cuadre.` });
     }
     if (state.setupDone) {
       const ds = act(state.debts).filter(d => d.active !== false && (d.startBalance || 0) > 0);
@@ -269,9 +272,10 @@
     const fresh = after.filter(a => a.level !== 'info' && (!old.has(a.key) || rank[a.level] < rank[old.get(a.key)]));
     return { alerts: fresh, savingsBefore: pb.projectedSavings, savingsAfter: pa.projectedSavings, goal: pa.goal, incomeKnown: pa.income > 0 };
   }
-  function suggestion(state, today) {
+  // listed: las alertas ya se muestran aparte (pantalla Hoy), así que no se repiten aquí.
+  function suggestion(state, today, listed) {
     const al = alerts(state, today).filter(a => a.level === 'danger');
-    if (al.length) return '⚠ Prioridad: ' + al[0].msg;
+    if (al.length && !listed) return '⚠ Prioridad: ' + al[0].msg;
     const pr = projection(state, today);
     const av = avalanche(state)[0];
     const surplus = pr.projectedSavings - pr.goal;
@@ -287,6 +291,7 @@
       return `Gasto hormiga de 7 días: ${money(tot)} en ${small.length} compras (mayor: ${top[0]} ${money(top[1])}). Un tope de ${money(Math.round(tot / 7 * 0.8 / 1000) * 1000)}/día lo reduciría 20%.`;
     }
     if (!live(state).some(t => t.date === today)) return 'Aún no registras movimientos hoy. Un minuto ahora evita descuadres después.';
+    if (al.length) return 'Empieza por lo marcado en rojo arriba: es lo más urgente de hoy.';
     return 'Todo dentro de lo planeado. Mantén el registro al día y revisa el cuadre cada semana.';
   }
 
@@ -363,6 +368,64 @@
     };
     const previous = acc(prev, prev.days);
     return { cycle: cur, current: acc(cur, diffDays(cur.start, today) + 1), previous: previous[previous.length - 1] ? previous : null };
+  }
+
+  // ---------- en qué se va ----------
+  const spendKey = t => t.type === 'debt' ? 'debt|' + t.debtId : t.group + '|' + t.cat;
+  /* Gasto por categoría de un ciclo (el actual si no se indica `start`) frente al anterior.
+     El ciclo en curso se compara con los mismos primeros días del anterior, no con el ciclo completo. */
+  function spending(state, today, start) {
+    const cur = cycleOf(state, today);
+    const cy = !start || start === cur.start ? cur : cycleOf(state, start);
+    const current = cy.start === cur.start;
+    const prev = cycleOf(state, addDays(cy.start, -1));
+    const day = current ? diffDays(cy.start, today) + 1 : null;
+    let cut = current ? addDays(prev.start, day - 1) : prev.end;
+    if (cut > prev.end) cut = prev.end;
+    const between = (a, b) => live(state).filter(t => isSpend(t) && t.date >= a && t.date <= b);
+    const comparable = between(prev.start, prev.end).length > 0;
+    const rows = new Map();
+    for (const t of between(cy.start, cy.end)) {
+      const key = spendKey(t);
+      const r = rows.get(key) || rows.set(key, { key, group: t.type === 'debt' ? 'debt' : t.group, name: catName(state, t), amount: 0, count: 0, prev: 0 }).get(key);
+      r.amount += t.amount; r.count++;
+    }
+    const before = comparable ? between(prev.start, cut) : [];
+    for (const t of before) { const r = rows.get(spendKey(t)); if (r) r.prev += t.amount; }
+    const list = [...rows.values()].sort((a, b) => b.amount - a.amount);
+    const rise = comparable ? list.filter(r => r.amount > r.prev).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0] || null : null;
+    return { cycle: cy, prevCycle: prev, current, day, rows: list, rise,
+      total: sum(list, r => r.amount),
+      income: sum(live(state).filter(t => t.type === 'income' && t.date >= cy.start && t.date <= cy.end), t => t.amount),
+      prevTotal: comparable ? sum(before, t => t.amount) : null,
+      partial: comparable && !!(state.setupDate && state.setupDate > prev.start) };
+  }
+
+  // ---------- lo que viene ----------
+  /* ¿Alcanza? Parte de lo disponible hoy y resta, en orden de vencimiento, los pagos pendientes del ciclo.
+     Lo que ya está apartado en un bolsillo para ese pago no se resta del disponible.
+     No supone ingresos que todavía no han llegado. */
+  function upcoming(state, today) {
+    const cy = cycleOf(state, today), tt = totals(state), left = {}, kept = {};
+    for (const a of act(state.accounts)) { left[a.id] = tt.byAccount[a.id]; if (a.locked) kept[a.id] = Math.max(0, tt.byAccount[a.id]); }
+    const all = obligations(state, today);
+    let free = tt.available;
+    const items = all.filter(o => o.status !== 'paid').map(o => {
+      const id = o.rec.account, covered = Math.min(kept[id] || 0, o.amount);
+      if (covered) kept[id] -= covered;
+      free -= o.amount - covered;
+      let missing = 0; // lo que no alcanza en la cuenta de la que sale este pago
+      if (id in left) { left[id] -= o.amount; missing = Math.min(o.amount, Math.max(0, -left[id])); }
+      return Object.assign({}, o, { covered, after: free, missing });
+    });
+    const daysLeft = diffDays(today, cy.end) + 1; // contando hoy
+    return { cycle: cy, available: tt.available, pending: sum(items, i => i.amount), reserved: sum(items, i => i.covered),
+      free, daysLeft, perDay: free > 0 ? Math.floor(free / daysLeft) : 0, items, paid: all.filter(o => o.status === 'paid') };
+  }
+  // Meses hasta quedar sin deudas pagando lo planeado en cada una. null = no hay deudas; Infinity = falta algún pago.
+  function monthsToFree(state) {
+    const av = avalanche(state);
+    return av.length ? Math.max(...av.map(i => i.months)) : null;
   }
 
   // ---------- respaldo ----------
@@ -568,10 +631,17 @@
     L.push(`- **Sugerencia del día:** ${suggestion(state, today)}`, '');
     L.push('## Saldos por cuenta');
     L.push(mdTable(['Cuenta', 'Tipo', 'Saldo calculado'], act(state.accounts).map(a => [a.name, a.kind + (a.locked ? ' (bloqueado)' : ''), money(tt.byAccount[a.id])])), '');
-    L.push('## Ciclo actual — presupuesto vs ejecución');
+    const budgets = !!state.settings.useBudgets;
+    L.push(budgets ? '## Ciclo actual — presupuesto vs ejecución' : '## Ciclo actual — en qué se va');
     L.push(`Ingresos recibidos: ${money(sm.income)} · Ingreso esperado: ${state.settings.expectedIncome ? money(state.settings.expectedIncome) : 'sin definir'} · Gastado (incl. deudas): ${money(sm.spent)} · Meta de ahorro: ${money(pr.goal)} · Ahorro proyectado: ${pr.income > 0 ? money(pr.projectedSavings) : 'sin ingreso registrado'}`, '');
-    L.push(mdTable(['Grupo', 'Categoría', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.flatMap(g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0)).map(r => [GROUPS[g], r.name, money(r.budget), money(r.spent), pctStr(r.pct)]))), '');
-    L.push(mdTable(['Grupo', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].budget), money(sm.byGroup[g].spent), pctStr(sm.byGroup[g].pct)])), '');
+    if (budgets) {
+      L.push(mdTable(['Grupo', 'Categoría', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.flatMap(g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0)).map(r => [GROUPS[g], r.name, money(r.budget), money(r.spent), pctStr(r.pct)]))), '');
+      L.push(mdTable(['Grupo', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].budget), money(sm.byGroup[g].spent), pctStr(sm.byGroup[g].pct)])), '');
+    } else {
+      const sp = spending(state, today);
+      L.push(mdTable(['Grupo', 'Categoría', 'Gastado', 'Ciclo anterior (mismos días)'], sp.rows.map(r => [GROUPS[r.group], r.name, money(r.amount), sp.prevTotal == null ? 'sin dato' : money(r.prev)])), '');
+      L.push(mdTable(['Grupo', 'Gastado'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].spent)])), '');
+    }
     L.push('## Obligaciones del ciclo');
     L.push(mdTable(['Concepto', 'Vence', 'Monto', 'Estado'], obligations(state, today).map(o => [o.rec.name, o.due, money(o.amount), { paid: 'pagado', overdue: 'VENCIDO', soon: 'próximo', pending: 'pendiente' }[o.status]])), '');
     L.push('## Deudas (orden Avalancha)');
@@ -609,5 +679,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, spendKey, spending, upcoming, monthsToFree };
 });

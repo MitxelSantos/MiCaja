@@ -33,10 +33,13 @@ def test_flujo_diario(p, webkit, url):
     expect(page.locator(".hero .big")).to_have_text("$5.680.000")
 
     # los favoritos se editan: se le pone monto fijo a Gasolina
-    page.click("[data-act=favManage]")
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=cfgList][data-k=fav]")
     page.click("[data-act=editFav][data-id=f_gas]")
     page.fill("#gform [name=amount]", "45000")
     page.click("[data-act=formSave]")
+    page.click("#sheet [data-act=closeSheet].x")
+    page.click("#tabbar [data-t=home]")
 
     # ingreso: ＋ → Ingreso → monto → fuente → Guardar
     page.click("#tabbar [data-act=new]")
@@ -47,8 +50,10 @@ def test_flujo_diario(p, webkit, url):
     page.click("[data-act=txSave]")
     expect(page.locator(".hero .big")).to_have_text("$6.680.000")
 
-    # favorito de monto fijo: un toque
+    # favorito de monto fijo: ＋ y un toque
+    page.click("#tabbar [data-act=new]")
     page.click("[data-act=fav][data-id=f_gas]")
+    expect(page.locator("#sheet")).to_have_count(0)
     expect(page.locator("#toast")).to_contain_text("Gasolina $45.000")
     expect(page.locator(".hero .big")).to_have_text("$6.635.000")
 
@@ -103,8 +108,8 @@ def test_formulario_incompleto_no_se_cierra(p, webkit, url):
     page = ctx.new_page()
     page.goto(url)
     setup(page)
-    page.click("#tabbar [data-t=plan]")
-    page.click("[data-act=editRec]:not([data-id])")
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=cfgAdd][data-k=rec]")
     page.fill("#gform [name=name]", "Fijo de prueba")
     page.click("[data-act=formSave]")  # falta el monto
     expect(page.locator("#toast")).to_contain_text("Completa")
@@ -117,8 +122,12 @@ def test_sin_configurar_no_registra(p, webkit, url):
     page = ctx.new_page()
     page.goto(url)
     page.click("#sheet [data-act=closeSheet].x")
-    page.click("[data-act=fav][data-id=f_gas]")
+    page.click("#tabbar [data-act=new]")
     expect(page.locator("#setupbox")).to_be_visible()  # vuelve a la bienvenida
+    page.click("#sheet [data-act=closeSheet].x")
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=cfgAdd][data-k=debt]")
+    expect(page.locator("#setupbox")).to_be_visible()
     assert state(page)["tx"] == []
     ctx.close()
 

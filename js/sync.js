@@ -78,7 +78,7 @@ const Sync = (() => {
 
   async function auth(interactive) {
     if (hasToken()) return;
-    if (!clientId()) throw new Error('Falta el Client ID de Google (Más → Google Drive).');
+    if (!clientId()) throw new Error('Falta el Client ID de Google (Configurar → Google Drive).');
     if (!interactive) throw fail('NeedTap', 'Toca para sincronizar');
     if (method() === 'redirect') { redirect(); throw fail('Redirecting', 'Abriendo Google…'); }
     if (!gsiReady()) await loadGsi();

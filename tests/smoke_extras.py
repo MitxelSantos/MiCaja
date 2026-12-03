@@ -90,9 +90,9 @@ def open_more(page, action):
 
 
 def create(page, kind):
-    page.click("#tabbar [data-act=new]")
-    page.click("[data-act=plusMode][data-k=create]")
-    page.click(f"[data-act=create][data-k={kind}]")
+    """Todo se crea desde Configurar, con su botón ＋ Agregar."""
+    page.click("#tabbar [data-t=more]")
+    page.click(f".cfg [data-act=cfgAdd][data-k={kind}]")
 
 
 def close_sheet(page):
@@ -263,17 +263,18 @@ def test_fijo_ya_pagado_no_descuenta(p, browsers, url):
     errors = watch(page)
     page.goto(url)
     setup(page)
-    page.click("#tabbar [data-t=plan]")
-    page.click("[data-act=editRec]:not([data-id])")
+    create(page, "rec")
     page.fill("#gform [name=name]", "Colegio")
     page.fill("#gform [name=amount]", "300000")
     page.fill("#gform [name=day]", "28")
     page.click("[data-act=formSave]")
+    close_sheet(page)
+    page.click("#tabbar [data-t=plan]")
     page.click("[data-act=pay]")
     page.check("[data-f=inBalance]")
     page.click("[data-act=txSave]")
     expect(page.locator("#toast")).to_contain_text("Tu saldo no cambió")
-    expect(page.locator("#app")).to_contain_text("pagado")
+    expect(page.locator("#app")).to_contain_text("Ya pagados (1)")
     page.click("#tabbar [data-t=home]")
     expect(page.locator(".hero .big")).to_have_text("$5.680.000")
     assert state(page)["tx"][0]["inBalance"] is True
@@ -294,10 +295,13 @@ def test_ojo_oculta_los_montos(p, browsers, url):
     expect(page.locator(".hero .big")).to_have_text("$ ••••")
     assert not money.search(shown()), shown()
     # también en las demás pantallas, hojas y avisos
-    for tab in ("mov", "plan"):
+    for tab, sub in (("mov", "[data-act=movTab][data-k=spend]"), ("mov", "[data-act=movTab][data-k=list]"),
+                     ("plan", "[data-act=planTab][data-k=next]"), ("plan", "[data-act=planTab][data-k=debts]"), ("more", None)):
         page.click(f"#tabbar [data-t={tab}]")
+        if sub:
+            page.click(sub)
         page.wait_for_timeout(100)
-        assert not money.search(shown()), (tab, shown())
+        assert not money.search(shown()), (tab, sub, shown())
     page.click("#tabbar [data-t=home]")
     page.click(".hero .sub")
     page.wait_for_timeout(300)
@@ -339,48 +343,142 @@ def test_agregar_bolsillo_desde_el_boton_mas(p, browsers, url):
     ctx.close()
 
 
-def test_boton_mas_registrar_o_crear(p, browsers, url):
+def test_boton_mas_solo_registra(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
     errors = watch(page)
     page.goto(url)
     setup(page)
+    expect(page.locator("#app [data-act=fav]")).to_have_count(0)  # los registros rápidos ya no están en Hoy
     page.click("#tabbar [data-act=new]")
-    # abre en Registrar, listo para escribir el monto; crear está al lado
-    expect(page.locator("#txbox")).to_be_visible()
-    expect(page.locator("#createbox")).to_be_hidden()
+    assert page.locator("#sheet [data-act=fav]").count() == 6
+    expect(page.locator(".amountin")).to_be_focused()
     expect(page.locator("[data-act=txType][data-k=debt]")).to_have_text("Pagar deuda")
-    page.fill(".amountin", "7000")
-    page.click("[data-act=plusMode][data-k=create]")
-    expect(page.locator("#txbox")).to_be_hidden()
-    assert page.locator("#createbox [data-act=create]").evaluate_all("l => l.map(b => b.dataset.k)") == ["rec", "pocket", "debt", "bank"]
-    page.click("[data-act=plusMode][data-k=reg]")
-    expect(page.locator(".amountin")).to_have_value("7.000")  # no se pierde lo escrito
+    expect(page.locator("#sheet [data-act=cfgAdd]")).to_have_count(0)  # aquí no se crea nada
+    # un favorito sin monto fijo rellena el formulario sin cerrar la hoja
+    page.click("[data-act=fav][data-id=f_merc]")
+    expect(page.locator("[data-act=pickCat][data-v=mercado]")).to_have_class(re.compile(r"\bon\b"))
+    expect(page.locator("#sheet [data-act=fav]")).to_have_count(6)
+    page.fill(".amountin", "8000")
+    page.click("[data-act=txSave]")
+    assert state(page)["tx"][0]["cat"] == "mercado"
+    # al editar un movimiento no aparecen los favoritos
+    page.click("[data-act=openTx]")
+    expect(page.locator("#sheet [data-act=fav]")).to_have_count(0)
+    assert not errors, errors
+    ctx.close()
 
-    # un fijo cuya fecha ya pasó antes de empezar a usar la app también queda a la vista
-    page.click("[data-act=plusMode][data-k=create]")
-    page.click("[data-act=create][data-k=rec]")
+
+def test_configurar_crea_todo(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.click("#tabbar [data-t=more]")
+    expect(page.locator(".hdr h1")).to_have_text("Configurar")
+    kinds = page.locator(".cfg [data-act=cfgAdd]").evaluate_all("l => l.map(b => b.dataset.k)")
+    assert kinds == ["rec", "pocket", "debt", "bank", "fav", "cat"], kinds
+    # sin presupuestos por categoría, por ahora
+    expect(page.locator("#app")).not_to_contain_text("resupuesto")
+    page.click("[data-act=cfgList][data-k=cat]")
+    expect(page.locator("#sheet")).not_to_contain_text("resupuesto")
+    page.click("[data-act=editCat][data-id=salud]")
+    expect(page.locator("#gform [name=budget]")).to_have_count(0)
+    page.fill("#gform [name=name]", "Salud y farmacia")
+    page.click("[data-act=formSave]")
+    assert next(c for c in state(page)["categories"] if c["id"] == "salud")["budget"] == 0
+    close_sheet(page)
+
+    create(page, "rec")
     page.fill("#gform [name=name]", "Colegio")
     page.fill("#gform [name=amount]", "300000")
     page.fill("#gform [name=day]", "1" if TODAY.day > 1 else "28")
     page.click("[data-act=formSave]")
-    expect(page.locator("#app")).to_contain_text("Colegio")
-    if TODAY.day > 1:
-        expect(page.locator("#app")).to_contain_text("desde el próximo ciclo")
-
+    expect(page.locator("#sheet")).to_contain_text("Colegio")  # vuelve a la lista
+    close_sheet(page)
     create(page, "bank")
     page.fill("#gform [name=name]", "Davivienda")
     page.click("[data-act=formSave]")
     expect(page.locator("#sheet")).to_contain_text("Davivienda")
     close_sheet(page)
-    # al editar un movimiento o pagar un fijo no aparecen las pestañas
-    spend(page, 1000)
-    page.click("#tabbar [data-t=mov]")
-    page.click("[data-act=openTx]")
-    expect(page.locator("[data-act=plusMode]")).to_have_count(0)
+    create(page, "fav")
+    page.fill("#gform [name=label]", "Almuerzo")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#sheet")).to_contain_text("Almuerzo")
     close_sheet(page)
+
+    # un fijo cuya fecha ya pasó antes de empezar a usar la app queda a la vista en Plan
+    page.click("#tabbar [data-t=plan]")
+    expect(page.locator("#app")).to_contain_text("Colegio")
+    if TODAY.day > 1:
+        expect(page.locator("#app")).to_contain_text("Desde el próximo ciclo")
+    assert not errors, errors
+    ctx.close()
+
+
+def test_plan_dice_si_alcanza(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    for name, amount in (("Internet", "80000"), ("Arriendo", "6000000")):
+        create(page, "rec")
+        page.fill("#gform [name=name]", name)
+        page.fill("#gform [name=amount]", amount)
+        page.fill("#gform [name=day]", "31")  # siempre cae al final del mes
+        page.click("[data-act=formSave]")
+        close_sheet(page)
+    page.click("#tabbar [data-t=plan]")
+    free = page.locator(".card.free")
+    # disponible 5.080.000 − 6.080.000 en pagos
+    expect(free).to_contain_text("Te faltan para cubrir tus pagos")
+    expect(free.locator(".total")).to_have_text("$1.000.000")
+    expect(page.locator(".step")).to_have_count(2)
+    expect(page.locator(".step").first).to_contain_text("Te quedan $5.000.000")
+    expect(page.locator(".step").last).to_contain_text("Faltan $1.000.000")
+    expect(page.locator("#app .alert.danger")).to_contain_text("Arriendo")
+    # el nombre lleva a editar; al bajar el monto, alcanza
+    page.locator(".step [data-act=editRec]").last.click()
+    page.fill("#gform [name=amount]", "4000000")
+    page.click("[data-act=formSave]")
+    expect(free).to_contain_text("Te queda libre")
+    expect(free.locator(".total")).to_have_text("$1.000.000")
+    expect(free.locator(".perday")).to_contain_text("por día")
+
+    # Hoy muestra los pagos cercanos y el avance de deudas, que lleva a Plan → Deudas
+    page.click("#tabbar [data-t=home]")
+    expect(page.locator("#app")).to_contain_text("Internet")
+    page.click(".debtcard")
+    expect(page.locator("[data-act=planTab][data-k=debts]")).to_have_class("on")
+    expect(page.locator("#app")).to_contain_text("Debes en total")
+    expect(page.locator(".card.debt")).to_contain_text("Tarjeta")
+    assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
+    assert not errors, errors
+    ctx.close()
+
+
+def test_apariencia(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block", color_scheme="dark")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    look = lambda: page.evaluate("[document.documentElement.dataset.mode, document.documentElement.dataset.palette, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name=theme-color]').content]")
+    assert look() == ["dark", "bosque", "rgb(13, 21, 17)", "#0d1511"], look()  # automático sigue al teléfono
     page.click("#tabbar [data-t=more]")
-    expect(page.locator(".li[data-act=editDebt], .li[data-act=newPocket]")).to_have_count(0)
+    page.click("[data-act=setMode][data-k=light]")
+    page.click("[data-act=setPalette][data-k=oceano]")
+    assert look() == ["light", "oceano", "rgb(238, 242, 247)", "#eef2f7"], look()
+    expect(page.locator("[data-act=setPalette][data-k=oceano]")).to_have_class(re.compile(r"\bon\b"))
+    page.reload()
+    page.wait_for_function("window.MC_BOOTED")
+    assert look()[:2] == ["light", "oceano"], look()  # se recuerda
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=setMode][data-k=auto]")
+    page.emulate_media(color_scheme="light")
+    page.wait_for_function("document.documentElement.dataset.mode === 'light'")
     assert not errors, errors
     ctx.close()
 
@@ -391,19 +489,26 @@ def test_historial_y_graficos(p, browsers, url):
     errors = watch(page)
     page.goto(url)
     setup(page)
-    page.click("#tabbar [data-t=plan]")
-    page.click("[data-act=planTab][data-k=hist]")
-    expect(page.get_by_text("Aún no hay movimientos")).to_be_visible()
+    page.click("#tabbar [data-t=mov]")
+    expect(page.locator("[data-act=movTab][data-k=spend]")).to_have_class("on")  # lo primero que se ve
+    expect(page.locator("#app")).to_contain_text("Aún no hay gastos")
     spend(page, 25000, "salud")
-    page.click("#tabbar [data-t=plan]")
+    spend(page, 4000, "hormiga")
     expect(page.locator("svg.chart").first).to_be_visible()
-    expect(page.locator(".hbar")).to_contain_text(["Salud"])
+    expect(page.locator(".spend .total")).to_have_text("$29.000")
+    expect(page.locator(".hbar")).to_contain_text(["Salud", "hormiga"])
     page.locator("svg.pace").click(position={"x": 5, "y": 40})
     expect(page.locator("#pace-read")).to_contain_text("Día 1:")
     page.click("details summary")
-    expect(page.locator("table.tbl")).to_contain_text("$25.000")
+    expect(page.locator("table.tbl")).to_contain_text("$29.000")
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 0, f"el historial se sale {overflow}px de la pantalla"
+    # tocar una categoría muestra sus movimientos en Detalle
+    page.locator(".hbar", has_text="Salud").click()
+    expect(page.locator("[data-act=movTab][data-k=list]")).to_have_class("on")
+    expect(page.locator(".item[data-act=openTx]")).to_have_count(1)
+    page.click("[data-act=catClear]")
+    expect(page.locator(".item[data-act=openTx]")).to_have_count(2)
     assert not errors, errors
     ctx.close()
 
@@ -502,9 +607,8 @@ def test_agregar_deuda_despues(p, browsers, url):
     page.fill("#gform [name=balance]", "900000")
     page.click("[data-act=formSave]")
     expect(page.locator("#toast")).to_contain_text("Deuda guardada")
-    expect(page.locator("#tabbar [data-t=plan]")).to_have_class("on")  # lleva a donde quedó
-    expect(page.locator("#app")).to_contain_text("Moto")
-    page.click("button:has-text('Agregar deuda')")
+    expect(page.locator("#sheet")).to_contain_text("Moto")  # queda en la lista
+    page.click("#sheet [data-act=cfgAdd]")
     page.fill("#gform [name=name]", "Amigo")
     page.fill("#gform [name=balance]", "100000")
     page.click("[data-act=formSave]")
@@ -529,12 +633,13 @@ def test_respaldo_recordatorios_y_repetir(p, browsers, url):
     expect(page.get_by_text("Haz un respaldo")).to_have_count(0)
 
     page.click("#tabbar [data-t=plan]")
-    page.click("[data-act=reminders]")
-    expect(page.locator("#toast")).to_contain_text("Primero agrega tus pagos fijos")
-    page.click("[data-act=editRec]:not([data-id])")
+    expect(page.locator("[data-act=reminders]")).to_have_count(0)  # sin pagos fijos no hay qué recordar
+    create(page, "rec")
     page.fill("#gform [name=name]", "Internet")
     page.fill("#gform [name=amount]", "50000")
     page.click("[data-act=formSave]")
+    close_sheet(page)
+    page.click("#tabbar [data-t=plan]")
     page.click("[data-act=reminders]")
     with page.expect_download() as info:
         page.click("[data-act=shareICS]")
@@ -542,6 +647,7 @@ def test_respaldo_recordatorios_y_repetir(p, browsers, url):
     close_sheet(page)
 
     page.click("#tabbar [data-t=mov]")
+    page.click("[data-act=movTab][data-k=list]")
     page.locator(".item[data-act=openTx]").first.click()
     page.click("[data-act=txRepeat]")
     page.click("[data-act=txSave]")
@@ -621,13 +727,18 @@ def test_salario_arranca_el_ciclo(p, browsers, url):
     page.goto(url)
     setup(page)
     expect(page.locator(".hdr")).to_contain_text("del mes")
-    expect(page.locator(".trio")).to_contain_text("registra tu ingreso")
+    page.click("#tabbar [data-t=plan]")
+    expect(page.locator(".card.free")).to_contain_text("hasta fin de mes")
+    expect(page.locator("#app")).not_to_contain_text("a este ritmo")
+    page.click("#tabbar [data-t=home]")
     page.click(".salary")
     page.fill(".amountin", "3000000")
     page.click("[data-act=txSave]")
     expect(page.locator(".salary")).to_have_count(0)
     expect(page.locator(".hdr")).to_contain_text("día 1 del ciclo")
-    expect(page.locator(".trio")).not_to_contain_text("registra tu ingreso")
+    page.click("#tabbar [data-t=plan]")
+    expect(page.locator(".card.free")).not_to_contain_text("hasta fin de mes")
+    expect(page.locator("#app")).to_contain_text("a este ritmo")
     assert not errors, errors
     ctx.close()
 
@@ -649,6 +760,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_boton_mas_registrar_o_crear, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

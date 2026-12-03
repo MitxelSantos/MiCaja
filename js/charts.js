@@ -29,15 +29,6 @@ const Charts = (() => {
       }).join('') + '</svg>';
   }
 
-  // Gasto por categoría (una sola serie): barras horizontales ordenadas; lo pequeño se agrupa en "Otras".
-  function categoryBars(items, fmt, esc) {
-    if (!items.length) return '<div class="empty">Sin gastos en este ciclo.</div>';
-    const shown = items.slice(0, 7), rest = items.slice(7).reduce((s, c) => s + c.amount, 0);
-    if (rest) shown.push({ name: 'Otras', amount: rest });
-    const max = Math.max(...shown.map(c => c.amount)), total = items.reduce((s, c) => s + c.amount, 0);
-    return shown.map(c => `<div class="hbar"><div class="row sp small"><span>${esc(c.name)}</span><span class="muted">${fmt(c.amount)} · ${Math.round(c.amount / total * 100)}%</span></div><div class="track"><i style="width:${Math.max(1, c.amount / max * 100)}%"></i></div></div>`).join('');
-  }
-
   // Gasto acumulado: este ciclo frente al anterior (en gris, como referencia).
   function paceLine(pace, fmt) {
     const days = Math.max(pace.cycle.days, pace.previous ? pace.previous.length : 0);
@@ -56,5 +47,5 @@ const Charts = (() => {
     const cur = i < pace.current.length ? fmt(pace.current[i]) : '—';
     return `Día ${i + 1}: <b>${cur}</b>${pace.previous ? ` · anterior ${fmt(pace.previous[Math.min(i, pace.previous.length - 1)])}` : ''}`;
   }
-  return { cycleBars, categoryBars, paceLine, paceReadout };
+  return { cycleBars, paceLine, paceReadout };
 })();

@@ -310,4 +310,75 @@ t('asistente: cada bolsillo queda en su cuenta', () => {
   const s = Core.applySetup(Seed.create(), { pockets: [{ name: 'A', amount: 1, parent: 'nequi' }, { name: 'B', amount: 2 }] }, '2026-12-01');
   assert.deepStrictEqual(s.accounts.filter(a => a.kind === 'pocket').map(a => a.parent), ['nequi', 'bank']);
 });
+t('sin presupuestos activados no hay alertas por categoría', () => {
+  const s = base(); delete s.settings.useBudgets;
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 190000, group: 'surv', cat: 'gasolina' }));
+  assert.ok(!Core.alerts(s, '2026-12-02').some(a => a.key.startsWith('over:')));
+  const md = Core.exportSummary(s, '2026-12-02');
+  assert.ok(md.includes('en qué se va') && !md.includes('Presupuesto') && md.includes('Gasolina'));
+});
+const spendCase = () => {
+  const s = base(); s.setupDate = '2026-09-01'; // ciclo actual 13 nov – 12 dic; anterior 13 oct – 12 nov
+  const add = (date, amount, cat, group = 'life') => s.tx.push(tx({ type: 'expense', account: 'bank', amount, group, cat, date }));
+  add('2026-10-15', 100, 'otros'); add('2026-11-01', 50, 'salud'); add('2026-11-05', 900, 'otros'); // después del día 20
+  add('2026-11-14', 300, 'otros'); add('2026-11-20', 200, 'salud'); add('2026-11-21', 20, 'hormiga');
+  s.tx.push(tx({ type: 'transfer', account: 'bank', to: 'cash', amount: 999, date: '2026-11-14' })); // no es gasto
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', account: 'bank', amount: 40, date: '2026-11-15' }));
+  return s;
+};
+t('en qué se va: por categoría, frente a los mismos días del ciclo anterior', () => {
+  const sp = Core.spending(spendCase(), '2026-12-02'); // día 20 del ciclo → anterior hasta el 1 nov
+  assert.deepStrictEqual([sp.current, sp.day, sp.total, sp.prevTotal, sp.partial], [true, 20, 560, 150, false]);
+  assert.deepStrictEqual(sp.rows.map(r => [r.name, r.amount, r.prev]), [['Otros', 300, 100], ['Salud', 200, 50], ['Crédito de estudio', 40, 0], ['Gasto hormiga (antojos, tinto…)', 20, 0]]);
+  assert.strictEqual(sp.rise.name, 'Otros');
+});
+t('en qué se va: un ciclo pasado se compara completo; sin anterior no hay comparación', () => {
+  const s = spendCase();
+  const old = Core.spending(s, '2026-12-02', '2026-10-13');
+  assert.deepStrictEqual([old.current, old.total, old.prevTotal, old.rise], [false, 1050, null, null]);
+  s.setupDate = '2026-10-14';
+  assert.strictEqual(Core.spending(s, '2026-12-02').partial, true);
+});
+t('lo que viene: libre, por día y saldo después de cada pago', () => {
+  const s = base(); // disponible 2.018.000; el seguro (600.000) está apartado en su bolsillo
+  const u = Core.upcoming(s, '2026-12-02');
+  assert.deepStrictEqual(u.items.map(i => i.rec.id), ['r_estudio', 'r_cuotas', 'r_celular', 'r_gym', 'r_seguro']); // por vencimiento
+  assert.strictEqual(u.pending, 1165000);
+  assert.strictEqual(u.reserved, 600000);
+  assert.strictEqual(u.free, 2018000 - 565000);
+  assert.strictEqual(u.daysLeft, 11); // del 2 al 12 de diciembre
+  assert.strictEqual(u.perDay, Math.floor(u.free / 11));
+  assert.strictEqual(u.items[u.items.length - 1].after, u.free);
+  assert.ok(u.items.every(i => i.missing === 0));
+});
+t('lo que viene: avisa lo que falta en la cuenta de cada pago', () => {
+  const s = base();
+  s.accounts.find(a => a.id === 'bank').opening = 300000; s.accounts.find(a => a.id === 'seguro').opening = 100000;
+  const u = Core.upcoming(s, '2026-12-02');
+  const by = id => u.items.find(i => i.rec.id === id);
+  assert.strictEqual(by('r_seguro').covered, 100000);
+  assert.strictEqual(by('r_seguro').missing, 500000);
+  assert.ok(u.free < 0 && u.perDay === 0);
+  assert.strictEqual(u.items.filter(i => i.rec.account === 'bank').reduce((a, i) => a + i.missing, 0), 565000 - 300000);
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', recId: 'r_estudio', account: 'bank', amount: 220000, date: '2026-11-15' }));
+  const after = Core.upcoming(s, '2026-12-02');
+  assert.deepStrictEqual(after.paid.map(o => o.rec.id), ['r_estudio']);
+  assert.ok(!after.items.some(i => i.rec.id === 'r_estudio'));
+});
+t('meses para quedar sin deudas', () => {
+  const s = base(); // estudio 5.000.000 a 220.000/mes; cuotas 3 × 250.000
+  assert.strictEqual(Core.monthsToFree(s), Core.debtInfo(s, s.debts.find(d => d.id === 'd_estudio')).months);
+  s.debts.find(d => d.id === 'd_estudio').plan = 0; s.debts.find(d => d.id === 'd_estudio').min = 0;
+  assert.strictEqual(Core.monthsToFree(s), Infinity);
+  assert.strictEqual(Core.monthsToFree(Seed.create()), null);
+});
+t('sugerencia en Hoy: no repite las alertas ya listadas; sin meta, el aviso lo dice claro', () => {
+  const s = base();
+  assert.ok(Core.suggestion(s, '2026-12-02').startsWith('⚠ Prioridad'));
+  assert.ok(!Core.suggestion(s, '2026-12-02', true).includes('Prioridad'));
+  s.settings.savingsGoal = 0;
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 1000, cat: 'Salario', date: '2026-11-13' }));
+  const al = Core.alerts(s, '2026-12-02').find(a => a.key === 'savings');
+  assert.ok(al.msg.includes('más que tu ingreso') && !al.msg.includes('meta'));
+});
 console.log(`\n${n} pruebas OK`);

@@ -11,7 +11,7 @@ Es una PWA: se publica como página web y se instala en el iPhone desde Safari c
 ## 2. Instalarla en el iPhone
 Abre la URL en **Safari** → Compartir ⬆︎ → **Agregar a pantalla de inicio**. Ábrela desde el ícono.
 
-La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Más → Exportar → Respaldo JSON** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
+La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Configurar → Exportar → Respaldo JSON** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
 
 ## 3. Conectar Google Drive (una sola vez, gratis)
 
@@ -26,22 +26,22 @@ Hazlo en el computador con tu cuenta de Gmail. No actives facturación ni la pru
    - **Orígenes autorizados de JavaScript:** `https://mitxelsantos.github.io` (sin barra final)
    - **URI de redireccionamiento autorizados:** `https://mitxelsantos.github.io/MiCaja/` (con barra final)
    - **Crear** y copia el **ID de cliente** (termina en `.apps.googleusercontent.com`). El *secreto* no se usa: no lo copies a ningún lado.
-7. **En el iPhone** (app instalada): **Más → Google Drive → Conectar con Google** → elige tu cuenta y marca el permiso de Drive. Los cambios en Google Cloud pueden tardar unos minutos en aplicar.
+7. **En el iPhone** (app instalada): **Configurar → Google Drive → Conectar con Google** → elige tu cuenta y marca el permiso de Drive. Los cambios en Google Cloud pueden tardar unos minutos en aplicar.
 
-La app ya trae puesto el ID de cliente de este proyecto (`js/sync.js`), así que no hay que escribirlo. Si publicas tu propia copia, cambia esa línea o pega tu ID en **Más → Google Drive → Opciones**.
+La app ya trae puesto el ID de cliente de este proyecto (`js/sync.js`), así que no hay que escribirlo. Si publicas tu propia copia, cambia esa línea o pega tu ID en **Configurar → Google Drive → Opciones**.
 
 Se crea la carpeta **Mi Caja** en tu Drive con `finanzas.json`, `Resumen_para_Claude.md`, los CSV y `Recibos/`.
 
 **Cómo funciona el permiso.** Google solo lo da por un rato (cerca de 1 hora) y exige un toque tuyo para renovarlo. Mientras está vigente, la app sincroniza sola. Cuando vence, arriba aparece **“☁ sin subir · tocar”**: un toque y listo. La app nunca abre la ventana de Google por su cuenta.
 
-**Si la ventana de Google no vuelve a la app:** en **Más → Google Drive → “¿La ventana de Google no regresa a la app?”** cambia la forma de conectar.
+**Si la ventana de Google no vuelve a la app:** en **Configurar → Google Drive → “¿La ventana de Google no regresa a la app?”** cambia la forma de conectar.
 
 **Modo Prueba.** La autorización vence a los 7 días y Google la vuelve a pedir. Si te molesta, en **Público** → **Publicar app**. El permiso `drive.file` está clasificado como no sensible, así que no debería exigir la verificación completa; revisa lo que te indique la consola antes de confirmar.
 
-**Plan B** sin Google: **Más → Exportar → Respaldo JSON** → Compartir → Guardar en Archivos.
+**Plan B** sin Google: **Configurar → Exportar → Respaldo JSON** → Compartir → Guardar en Archivos.
 
 ## 4. Trabajar con Claude
-- **Más → Exportar → Copiar resumen para Claude** y pégalo en el chat del proyecto. Trae saldos, ejecución de presupuesto, obligaciones, deudas (Avalancha), alertas y movimientos del ciclo.
+- **Configurar → Exportar → Copiar resumen para Claude** y pégalo en el chat del proyecto. Trae saldos, en qué se va la plata, obligaciones, deudas (Avalancha), alertas y movimientos del ciclo.
 - Con Drive conectado, el mismo resumen se actualiza en `Mi Caja/Resumen_para_Claude.md`.
 - Para recuperar datos en otro teléfono: **Importar respaldo** (fusiona por registro).
 
@@ -60,37 +60,50 @@ Si no hay datos que recuperar, te pide:
 
 No pide día de pago ni salario. Cuando te paguen, toca **“¿Ya te pagaron?”** y registra el ingreso.
 
-Si habías llenado el asistente de una versión anterior, esos datos se conservan. Para empezar limpio: **Más → Restablecer** (borra los datos de ese teléfono).
+Si habías llenado el asistente de una versión anterior, esos datos se conservan. Para empezar limpio: **Configurar → Restablecer** (borra los datos de ese teléfono).
 
-## Bolsillos, deudas y ciclo
-- **Bolsillos:** **＋ → Crear → Bolsillo** (o toca los saldos en Inicio). Eliges de qué cuenta es. Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
-- **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
-- **Deudas:** **＋ → Crear → Deuda**, cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
-- **Pagos fijos:** se agregan en **Plan**.
-- **Fijo que ya habías pagado** antes de anotar tus saldos: **Plan → Pagar** y marca **Ya está descontado de mi saldo**.
-- **Ocultar montos:** el ojo de la tarjeta de saldo en Inicio. Tapa las cifras en pantalla; no cambia lo que exportas.
-- **Ciclo:** empieza el día en que registras un ingreso en la categoría **Salario**. Dos pagos con menos de 20 días de diferencia (quincenas) no lo parten. Sin salario registrado se usa el mes calendario. Si prefieres un día fijo, ponlo en **Más → Ajustes → Día de pago**.
+## Las secciones
 
-## Uso diario
-- **Favoritos** (inicio): un toque registra el gasto con monto fijo (con “Deshacer”); los de monto variable abren el formulario.
-- **＋ → Crear**: pago fijo, bolsillo, deuda o cuenta bancaria (se configura una vez).
-- **＋ → Registrar**: Gasto / Ingreso / Transferencia (retiros, bolsillos) / Pagar deuda, con listas desplegables y comprobante opcional (foto o pantallazo; se recomienda desde el monto configurado).
-- **Plan**: fijos del ciclo con botón *Pagar*, deudas en orden Avalancha, presupuesto vs ejecución.
-- **Más → Cuadre**: compara con tu app del banco y tu billetera.
-- **Alertas**: al guardar un gasto se avisa si rompe tu meta de ahorro, deja sin fondos un pago pendiente, deja una cuenta en negativo o supera un presupuesto.
+| Sección | Para qué | Qué tiene |
+|---|---|---|
+| **Hoy** | Cómo estoy ahora | Saldos (con el ojo para ocultarlos), avance de deudas, alertas, sugerencia, próximos pagos y movimientos de hoy |
+| **Movimientos** | Lo que pasó | **En qué se va** (por categoría y frente al ciclo anterior) y **Detalle** (lista con filtros) |
+| **＋** | Solo registrar | Registro rápido arriba; abajo gasto, ingreso, transferencia o pago de deuda |
+| **Plan** | ¿Me alcanza? | **Lo que viene** (cuánto queda libre, por día, y después de cada pago) y **Deudas** (cuánto, orden y cuándo quedas libre) |
+| **Configurar** | Se hace una vez | Pagos fijos, bolsillos, deudas, cuentas, favoritos y categorías (cada uno con **＋ Agregar**), apariencia, herramientas y ajustes |
 
-## Novedades (v2)
-- Gastos variables (gasolina, mercado, hormiga…): la referencia pasa a ser tu **promedio real** de los últimos 3 ciclos completos (hasta entonces usa tu estimado). Se puede desactivar por categoría.
-- **Más → Ajuste de fijos e ingreso**: aumento de salario, arriendo, seguridad social.
-- **Plan → Actualizar saldos**: todas las deudas en una pantalla; la app te lo recuerda cada 30 días.
-- Exportar: CSV de movimientos (ciclo o historial), deudas y fijos; con Drive se suben solos.
+## Registrar el día a día
+- **＋ → un favorito:** con monto fijo se registra de una (con “Deshacer”); sin monto, rellena el formulario y solo escribes el valor.
+- **＋ → Gasto / Ingreso / Transf. / Pagar deuda**, con comprobante opcional (foto o pantallazo).
+- **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra, o retirar efectivo, es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
 
-## Funciones nuevas (v3)
-- **Plan → Historial:** ingresos y gastos por ciclo, en qué se fue y ritmo frente al ciclo anterior.
-- **Más → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
-- **Plan → Recordatorios:** archivo para el Calendario del iPhone con tus pagos fijos.
-- **Más → Bloqueo con PIN y Face ID.** Primero activa el PIN; luego toca **Usar también Face ID**. Protege la pantalla; no cifra los datos.
-- **Aviso de respaldo** en Inicio si pasan 7 días sin respaldar ni sincronizar.
+## En qué se va la plata
+- El ciclo en curso se compara con **los mismos primeros días** del anterior, no con el ciclo completo.
+- Toca una categoría para ver sus movimientos. Toca una barra de “Ciclo a ciclo” para ver uno anterior.
+- Por ahora no hay presupuestos por categoría: primero se registra para conocer tus gastos.
+
+## Si te alcanza (Plan)
+- **Libre** = lo disponible hoy menos los pagos fijos pendientes del ciclo. Lo que ya está apartado en un bolsillo para un pago no se descuenta otra vez.
+- No suma ingresos que todavía no llegan. Sin salario registrado, calcula hasta fin de mes.
+- Si en la cuenta de la que sale un pago no hay suficiente, te dice cuánto pasar.
+
+## Bolsillos, deudas, pagos fijos y ciclo
+- **Bolsillos:** **Configurar → Bolsillos → ＋ Agregar**. Eliges de qué cuenta es, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
+- **Deudas:** **Configurar → Deudas → ＋ Agregar**. Si le pones día de pago, aparece también en los pagos fijos.
+- **Pagos fijos:** **Configurar → Pagos fijos → ＋ Agregar**.
+- **Fijo que ya habías pagado** antes de anotar tus saldos: toca **Pagar** y marca **Ya está descontado de mi saldo**.
+- **Ciclo:** empieza el día en que registras un ingreso en la categoría **Salario**. Dos pagos con menos de 20 días de diferencia (quincenas) no lo parten. Sin salario registrado se usa el mes calendario. Si prefieres un día fijo, ponlo en **Configurar → Ajustes generales → Día de pago**.
+
+## Más funciones
+- **Configurar → Apariencia:** claro, oscuro o automático, y seis paletas de color. Se guarda en cada teléfono.
+- **Configurar → Cuadre de saldos:** compara con tu app del banco y tu billetera.
+- **Configurar → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
+- **Configurar → Ajuste de fijos e ingreso:** aumento de salario, arriendo, seguridad social.
+- **Plan → Recordatorios en el Calendario:** archivo para el iPhone con tus pagos fijos.
+- **Plan → Deudas → Actualizar saldos:** todas en una pantalla; la app te lo recuerda cada 30 días.
+- **Configurar → Bloqueo con PIN y Face ID:** primero activa el PIN; luego toca **Usar también Face ID**. Protege la pantalla; no cifra los datos.
+- **Alertas:** al guardar un gasto se avisa si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.
+- **Aviso de respaldo** en Hoy si pasan 7 días sin respaldar ni sincronizar.
 - **Repetir hoy:** abre un movimiento y cópialo con la fecha actual.
 
 ## Publicar un cambio
@@ -108,14 +121,14 @@ git push                 # GitHub Pages publica solo, en 1 a 2 minutos
 ## Actualizar la app en el iPhone
 
 1. Abre la app con internet y espera unos segundos: aparece **“Hay una versión nueva” → Actualizar app**.
-2. Si no aparece: **Más → Buscar actualización**. Ahí también se ve la versión instalada.
-3. Si la app quedó mal: en el panel rojo (o en **Más → Registro de errores**) toca **Reparar app**. Vuelve a descargar los archivos y **no borra tus datos**.
+2. Si no aparece: **Configurar → Buscar actualización** (en la versión anterior se llama **Más**). Ahí también se ve la versión instalada.
+3. Si la app quedó mal: en el panel rojo (o en **Configurar → Registro de errores**) toca **Reparar app**. Vuelve a descargar los archivos y **no borra tus datos**.
 4. No uses “Borrar datos de sitios web” en Ajustes de Safari ni elimines el ícono sin tener respaldo: eso sí borra tus datos.
 
 ## Si algo falla
 
 - Un **panel rojo** muestra el error. Toca **Copiar** y pégalo en el chat.
-- **Más → Registro de errores** guarda los últimos 30.
+- **Configurar → Registro de errores** guarda los últimos 30.
 - **“No pude abrir tus datos”**: el teléfono no dejó leer el almacenamiento. No se sobrescribe nada; cierra y vuelve a abrir.
 
 ## Probar en el computador
