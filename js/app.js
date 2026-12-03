@@ -14,6 +14,7 @@
   let mv = { type: 'all', period: 'cycle', q: '' };
   let saving = false, swReg = null, newWorker = null, updateAsked = false;
   let planTab = 'cycle', histSel = null;
+  let suLocal = false, suError = ''; // bienvenida: eligió seguir sin Google / error al conectar
 
   // ---------- persistencia ----------
   function saveError(e) { mcErrors.log('Guardar: ' + e.message); toast('No se pudo guardar en el teléfono: ' + e.message); }
@@ -31,17 +32,22 @@
     if (Sync.hasToken()) syncTimer = setTimeout(() => doSync(false), 5000);
   }
   async function doSync(interactive) {
-    if (syncing) return; if (Store.inMemory()) return interactive && toast('En modo sin guardar no se sincroniza'); syncing = true; syncErr = ''; render();
+    if (syncing) return false; if (Store.inMemory()) { if (interactive) toast('En modo sin guardar no se sincroniza'); return false; } syncing = true; syncErr = ''; render();
+    let ok = false;
     try {
       const r = await Sync.run({ Core: C, Store, getState: () => S, setState: m => { S = C.mergeStates(S, m); }, summary: s => C.exportSummary(s, today()), files: s => [{ name: 'movimientos.csv', text: csvText(C.exportCSV(s, { sep: ';' })) }, { name: 'deudas.csv', text: csvText(C.exportDebtsCSV(s, ';')) }, { name: 'fijos.csv', text: csvText(C.exportFixedCSV(s, ';')) }] }, interactive);
       await Store.save(S);
       if ($('#setupbox') && S.setupDone) closeSheet(); // se recuperaron datos: ya no hace falta el asistente
       if (interactive) toast(`Sincronizado ✓ (${r.up} recibos subidos, ${r.down} bajados)`);
+      ok = true;
     } catch (e) {
-      if (e.name === 'NeedTap') { if (interactive) toast(e.message); }
-      else if (e.name !== 'Redirecting') { syncErr = e.message || String(e); mcErrors.log('Drive: ' + syncErr); if (interactive) toast('Sync: ' + syncErr); }
+      if (S.setupDone) persist(); // si alcanzó a traer datos de Drive, no se pierden
+      if (e.name === 'NeedTap') { syncErr = ''; if (interactive) toast(e.message); }
+      else if (e.name === 'Redirecting') ok = null;
+      else { syncErr = e.message || String(e); mcErrors.log('Drive: ' + syncErr); if (interactive) toast('Sync: ' + syncErr); }
     }
     syncing = false; render(); if ($('#sheet') && $('#drivebox')) openDrive();
+    return ok;
   }
   function toast(msg, action) {
     const el = $('#toast'); toastFn = action && action.fn;
@@ -106,7 +112,8 @@
   const local = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   function installCard() {
     if (!isIOS() || installed() || local('mc_noinstall')) return '';
-    return '<div class="card install"><b>📲 Instálala en tu iPhone</b><div class="small">Abre este enlace en <b>Safari</b> → Compartir ⬆︎ → <b>Agregar a pantalla de inicio</b>. Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.</div><button class="btn sm" data-act="dismissInstall">Entendido</button></div>';
+    const keep = S.setupDone ? 'La app instalada empieza vacía: antes guarda un respaldo en <b>Más → Exportar → Respaldo JSON</b> y allá toca <b>Importar respaldo</b>.' : 'Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.';
+    return `<div class="card install"><b>📲 Instálala en tu iPhone</b><div class="small">Abre este enlace en <b>Safari</b> → Compartir ⬆︎ → <b>Agregar a pantalla de inicio</b>. ${keep}</div><button class="btn sm" data-act="dismissInstall">Entendido</button></div>`;
   }
 
   const lastBackup = () => Math.max(Number(local('mc_backup') || 0), Sync.lastSync());
@@ -201,14 +208,14 @@
     const stl = { paid: 'pagado', overdue: 'vencido', soon: 'próximo', pending: 'pendiente' };
     const obHtml = ob.length ? ob.map(o => `<div class="item wrap"><span class="dot ${o.status}"></span><div class="grow" data-act="editRec" data-id="${o.rec.id}"><div class="t">${esc(o.rec.name)}</div><div class="s">${stl[o.status]} · ${C.fdate(o.due)} · ${esc(C.accName(S, o.rec.account))}</div></div><div class="amt">${M(o.amount)}</div>${o.status === 'paid' ? '<span class="pill ok">✓</span>' : `<button class="btn sm primary" data-act="pay" data-id="${o.rec.id}">Pagar</button>`}</div>`).join('') : '<div class="empty">No hay pagos fijos en este ciclo.<br>Agrégalos con ＋ Fijo.</div>';
     const off = C.act(S.recurring).filter(r => r.active === false);
-    const debtHtml = av.length ? av.map((i, n) => { const end = isFinite(i.months) ? C.monthYear(Date.now() + i.months * 30.44 * 864e5) : '—'; const p = Math.round((i.progress || 0) * 100); return `<div class="card"><div class="row sp" data-act="editDebt" data-id="${i.d.id}"><div class="grow"><div class="t" style="font-weight:700">${n + 1}. ${esc(i.d.name)}</div><div class="muted small">${i.d.rate != null ? 'Tasa ' + i.d.rate + '% EA' : 'Sin tasa registrada'}${i.cuotasLeft != null ? ' · ' + i.cuotasLeft + ' cuotas' : ''} · plan ${M(i.plan)}/mes</div></div><div class="amt">${M(i.balance)}</div></div><div class="prog"><span>${p}% pagado</span><span>libre ≈ ${end}</span></div><div class="bar"><i style="width:${p}%"></i></div><div class="row" style="margin-top:10px"><button class="btn sm" data-act="payDebt" data-id="${i.d.id}">Registrar pago</button><span class="muted small">${n === 0 && av.length > 1 ? '🎯 Prioridad Avalancha' : ''}</span></div></div>`; }).join('') : '<div class="card empty">Sin deudas con saldo. Agrégalas con “＋ Deuda”.</div>';
+    const debtHtml = av.length ? av.map((i, n) => { const end = isFinite(i.months) ? C.monthYear(Date.now() + i.months * 30.44 * 864e5) : '—'; const p = Math.round((i.progress || 0) * 100); return `<div class="card"><div class="row sp" data-act="editDebt" data-id="${i.d.id}"><div class="grow"><div class="t" style="font-weight:700">${n + 1}. ${esc(i.d.name)}</div><div class="muted small">${i.d.rate != null ? 'Tasa ' + i.d.rate + '% EA' : 'Sin tasa registrada'}${i.cuotasLeft != null ? ' · ' + i.cuotasLeft + ' cuotas' : ''} · plan ${M(i.plan)}/mes</div></div><div class="amt">${M(i.balance)}</div></div><div class="prog"><span>${p}% pagado</span><span>libre ≈ ${end}</span></div><div class="bar"><i style="width:${p}%"></i></div><div class="row" style="margin-top:10px"><button class="btn sm" data-act="payDebt" data-id="${i.d.id}">Registrar pago</button><span class="muted small">${n === 0 && av.length > 1 ? '🎯 Prioridad Avalancha' : ''}</span></div></div>`; }).join('') : '<div class="card empty">Sin deudas con saldo.</div>';
     const rowsOf = g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0));
     const bud = C.GROUP_ORDER.map(g => { const gr = sm.byGroup[g], rs = rowsOf(g); if (!rs.length) return ''; return `<div class="card"><div class="row sp"><b>${GICON[g]} ${C.GROUPS[g]}</b><span class="muted small">${M(gr.spent)} / ${M(gr.budget)} · ${C.pctStr(gr.pct)}</span></div>${rs.map(r => { const p = r.pct == null ? 0 : Math.min(100, Math.round(r.pct * 100)); return `<div style="margin-top:10px"><div class="row sp small"><span>${esc(r.name)}</span><span class="muted">${M(r.spent)}${r.budget ? ' / ' + M(r.budget) + (r.auto ? ' (prom.)' : '') + ' · ' + C.pctStr(r.pct) : ''}</span></div>${r.budget ? `<div class="bar ${r.pct > 1 ? 'd' : r.pct >= .85 ? 'w' : ''}" style="margin-top:4px"><i style="width:${p}%"></i></div>` : ''}</div>`; }).join('')}</div>`; }).join('');
     return `<div class="hdr"><div><h1>Plan</h1><div class="muted small">Ciclo ${C.fdate(cy.start)} → ${C.fdate(cy.end)}</div></div></div>
     ${planSeg()}
     <h3>Obligaciones del ciclo</h3><div class="card">${obHtml}</div>
     <div class="row"><button class="btn sm" data-act="editRec">＋ Fijo</button><button class="btn sm" data-act="reminders">📅 Recordatorios</button>${off.length ? `<button class="btn sm ghost" data-act="inactiveRec">${off.length} pausados</button>` : ''}</div>
-    <h3>Deudas · método Avalancha</h3>${av.some(i => i.d.rate == null) ? '<div class="alert info" data-act="debtsUpdate"><span>ℹ️</span><span>Hay deudas sin tasa y van al final. Toca para completarla y que el orden sea confiable.</span></div>' : ''}${debtHtml}<div class="row"><button class="btn sm primary" data-act="debtsUpdate">↻ Actualizar saldos</button><button class="btn sm" data-act="editDebt">＋ Deuda</button></div>
+    <h3>Deudas · método Avalancha</h3>${av.some(i => i.d.rate == null) ? '<div class="alert info" data-act="debtsUpdate"><span>ℹ️</span><span>Hay deudas sin tasa y van al final. Toca para completarla y que el orden sea confiable.</span></div>' : ''}${debtHtml}<button class="btn primary block" data-act="editDebt">＋ Agregar deuda</button>${av.length ? '<div class="row" style="margin-top:8px"><button class="btn sm" data-act="debtsUpdate">↻ Actualizar saldos</button></div>' : ''}
     <h3>Presupuesto vs ejecución</h3>${bud || '<div class="card empty">Registra gastos para ver el avance.</div>'}`;
   }
 
@@ -225,6 +232,7 @@
       ${li('favManage', '⭐', 'Favoritos del registro rápido', 'Botones con monto y categoría')}
       ${li('cats', '🏷️', 'Categorías y presupuestos', 'Presupuesto mensual por categoría')}
       ${li('accounts', '🏦', 'Cuentas y bolsillos', 'Banco, efectivo, bolsillos')}
+      ${li('editDebt', '💳', 'Agregar deuda', 'Las que vayas recordando; se ven en Plan')}
       ${li('adjust', '📈', 'Ajuste de fijos e ingreso', 'Aumento de salario, arriendo, seguridad social')}
       ${li('settings', '⚙️', 'Ajustes', 'Día de pago, ingreso esperado, meta de ahorro')}
       ${li('security', '🔒', 'Bloqueo con PIN y Face ID', Lock.enabled() ? 'Activado' + (Lock.hasFace() ? ' · con Face ID' : '') : 'Desactivado')}
@@ -423,6 +431,7 @@
         if (o.kind === 'cuotas') { n.cuota = o.cuota; n.plan = 0; n.min = 0; } else { n.min = o.min; n.plan = o.plan; n.cuota = 0; }
         const i = S.debts.findIndex(x => x.id === n.id); if (i >= 0) S.debts[i] = n; else S.debts.push(n);
         C.setDebtPayment(S, n, o.payDay, o.payAccount);
+        if (!d) toast('Deuda guardada ✓ La ves en Plan');
       },
       onDelete: d ? () => { d.deleted = true; d.updated = Date.now(); S.recurring.filter(r => r.debtId === d.id).forEach(r => { r.deleted = true; r.updated = Date.now(); }); } : null
     });
@@ -531,15 +540,51 @@
     ? suField('Nombre del bolsillo', 'data-su-f="name" placeholder="Ej. Vacaciones"') + suField('Cuánto tiene hoy', suMoney('data-su-f="amount"'))
     : suField('¿Qué deuda es?', 'data-su-f="name" placeholder="Ej. Tarjeta de crédito"') + suField('Cuánto debes hoy', suMoney('data-su-f="balance"')) +
       `<div class="g2">${suField('Pago al mes (opcional)', suMoney('data-su-f="plan"'))}${suField('Tasa EA % (opcional)', 'data-su-f="rate" inputmode="decimal" placeholder="—"')}</div>`) + '</div>';
+  const restoreInput = '<input type="file" accept="application/json,.json" hidden id="impfile">';
+  const setupPanel = html => sheet(`<div id="setupbox">${html}</div>`);
   function setupSheet() {
     G = null; D = null;
-    sheet(`<div id="setupbox"><h2>Bienvenido a Mi Caja 👋</h2><p class="muted small" style="margin-top:-4px">Pon lo que tienes hoy. Lo que no recuerdes lo agregas después.</p>
-    <div class="restore"><span class="muted small">¿Ya tenías datos?</span><div class="g2"><label class="btn sm">Importar respaldo<input type="file" accept="application/json,.json" hidden id="impfile"></label><button type="button" class="btn sm" data-act="drive">Traer de Drive</button></div></div>
+    if (isIOS() && !installed() && !local('mc_browser')) return setupInstall();
+    if (suLocal || Store.inMemory() || (Sync.connected() && Sync.lastSync())) return setupForm();
+    setupWelcome();
+  }
+  function setupInstall() {
+    setupPanel(`<h2>Primero instálala 📲</h2><p class="muted">La app instalada guarda sus datos aparte de Safari: lo que llenes aquí <b>no aparecerá</b> en el ícono.</p>
+    <div class="card"><div class="small">1. Abre este enlace en <b>Safari</b> (si llegaste desde WhatsApp u otra app, ábrelo en Safari).<br>2. Toca <b>Compartir ⬆︎</b> → <b>Agregar a pantalla de inicio</b>.<br>3. Abre <b>Mi Caja</b> desde el ícono y sigue allá.</div></div>
+    <button type="button" class="btn ghost block" data-act="suBrowser">Seguir en el navegador</button>`);
+  }
+  function setupWelcome() {
+    Sync.prepare(); // carga Google antes del toque, para que no se bloquee su ventana
+    const label = syncing ? 'Conectando con Google…' : suError ? 'Reintentar con Google' : 'Continuar con Google';
+    setupPanel(`<h2>Bienvenido a Mi Caja 👋</h2><p class="muted" style="margin-top:-4px">Tus gastos, bolsillos y deudas en un solo lugar.</p>
+    ${suError ? `<div class="alert danger"><span>⚠</span><span><b>${esc(suError)}</b><br>Si ya tenías datos en Drive, reintenta antes de llenar saldos.</span></div>` : ''}
+    <button type="button" class="btn primary block" data-act="suGoogle">${label}</button>
+    <p class="muted small">Guarda una copia en tu Google Drive. Si ya tenías datos allí, se recuperan.</p>
+    <label class="btn block su-file">Importar respaldo${restoreInput}</label>
+    <button type="button" class="btn ghost block" data-act="suSkip">Seguir sin Google</button>`);
+  }
+  async function suGoogle() {
+    suError = '';
+    const run = doSync(true); // sin esperar nada antes: Safari exige que Google salga directo del toque
+    setupWelcome();
+    const ok = await run;
+    if (ok === null) return; // se está yendo a la página de Google
+    if (S.setupDone) { closeSheet(); render(); return toast('Recuperé tus datos de Drive ✓'); }
+    if (!ok) suError = syncErr || 'No se completó la conexión';
+    if ($('#setupbox') && !suLocal) setupSheet();
+  }
+  function suSkip() {
+    if (Sync.connected() && (suError || !Sync.lastSync())) Sync.disconnect(); // la conexión quedó a medias
+    suLocal = true; suError = ''; syncErr = ''; render(); setupForm();
+  }
+  function setupForm() {
+    setupPanel(`<h2>Tus saldos de hoy</h2><p class="muted small" style="margin-top:-4px">Pon lo que tienes. Lo que no recuerdes lo agregas después.</p>
+    ${Sync.connected() ? '<div class="alert info"><span>✅</span><span>Google conectado. No encontré datos anteriores: lo que guardes se sube a tu Drive.</span></div>' : ''}
     <h3>Tus saldos</h3>${accs().filter(a => a.kind !== 'pocket').map(a => suField(`${esc(a.icon || '')} ${esc(a.name)}${a.kind === 'bank' ? ' (sin contar bolsillos)' : ''}`, suMoney(`data-su-acc="${a.id}"`))).join('')}
     <h3>Bolsillos</h3><div id="su-pocket"></div><button type="button" class="btn sm" data-act="suAdd" data-k="pocket">＋ Agregar bolsillo</button>
     <h3>Deudas</h3><div id="su-debt"></div><button type="button" class="btn sm" data-act="suAdd" data-k="debt">＋ Agregar deuda</button>
-    <p class="muted small">Más adelante: bolsillos en <b>Más → Cuentas y bolsillos</b>; deudas en <b>Plan → ＋ Deuda</b>. Tu salario se registra cuando te llegue.</p>
-    <div class="row actions"><button type="button" class="btn primary" data-act="suSave">Empezar</button></div></div>`);
+    <p class="muted small">Más adelante: bolsillos en <b>Más → Cuentas y bolsillos</b>; deudas en <b>Más → Agregar deuda</b>. Tu salario se registra cuando te llegue.</p>
+    <div class="row actions"><button type="button" class="btn primary" data-act="suSave">Empezar</button></div>`);
   }
   function suSave() {
     const rows = kind => $$(`[data-su=${kind}]`).map(row => { const o = {}; $$('[data-su-f]', row).forEach(i => o[i.dataset.suF] = i.value.trim()); return o; })
@@ -689,8 +734,9 @@
     sheet(`<h2>Bloqueo de la app</h2><p class="muted small">Pide PIN al abrir y al volver después de 2 minutos. Protege de miradas de quien tenga tu teléfono; no cifra los datos.</p>
     <label class="fld"><span>${on ? 'PIN nuevo' : 'PIN'} (4 a 6 números)</span><input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
     <label class="fld"><span>Repite el PIN</span><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
-    <button class="btn primary block" data-act="pinSave">${on ? 'Cambiar PIN' : 'Activar bloqueo'}</button>
-    ${on && face ? `<button class="btn block" data-act="${Lock.hasFace() ? 'faceOff' : 'faceOn'}" style="margin-top:8px">${Lock.hasFace() ? 'Quitar Face ID' : 'Usar también Face ID'}</button>` : ''}
+    <button class="btn ${on ? '' : 'primary'} block" data-act="pinSave">${on ? 'Cambiar PIN' : 'Activar bloqueo'}</button>
+    ${on && face ? `<button class="btn block ${Lock.hasFace() ? '' : 'primary'}" data-act="${Lock.hasFace() ? 'faceOff' : 'faceOn'}" style="margin-top:8px">${Lock.hasFace() ? 'Quitar Face ID' : 'Usar también Face ID'}</button>` : ''}
+    ${!on ? '<p class="muted small">Face ID es el segundo paso: primero activa el PIN y aparecerá el botón.</p>' : !face ? '<p class="muted small">Este navegador no ofrece Face ID aquí. El PIN sí funciona.</p>' : ''}
     ${on ? '<button class="btn ghost danger block" data-act="lockOff" style="margin-top:8px">Quitar el bloqueo</button>' : ''}
     <p class="muted small">Si olvidas el PIN, la única salida es borrar los datos del teléfono y restaurar un respaldo.</p>`);
   }
@@ -698,7 +744,7 @@
     const a = $('#pin1').value, b = $('#pin2').value;
     if (!/^\d{4,6}$/.test(a)) return toast('El PIN debe tener de 4 a 6 números');
     if (a !== b) return toast('Los PIN no coinciden');
-    await Lock.setPin(a); render(); await securitySheet(); toast('Bloqueo activado ✓');
+    await Lock.setPin(a); render(); await securitySheet(); toast($('[data-act=faceOn]') ? 'PIN activado ✓ Ahora toca “Usar también Face ID”' : 'Bloqueo activado ✓');
   }
   async function wipeAll() {
     try {
@@ -802,10 +848,11 @@
     importar: () => { D = null; G = null; Importer.open({ Core: C, defaultAccount: defAcc(), state: () => S, sheet, closeSheet, save, toast, esc }); },
     snoozeBackup: () => { try { localStorage.setItem('mc_snooze', String(Date.now() + 2 * 86400000)); } catch (e) { } render(); },
     security: securitySheet, pinSave, lockOff: () => { if (confirm('¿Quitar el bloqueo?')) { Lock.disable(); render(); securitySheet(); } },
-    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast('Face ID activado ✓'); }, e => { mcErrors.log('Face ID: ' + e.message); toast('No se pudo activar Face ID'); }),
+    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast('Face ID activado ✓'); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast('No se activó Face ID. Revisa que el Llavero de iCloud (Contraseñas) esté activado.'); }),
     faceOff: () => { Lock.removeFace(); render(); securitySheet(); },
     txRepeat: () => { D = Object.assign({}, D, { id: undefined, date: today(), receipt: undefined, recId: undefined, _blob: null, _warn: null }); drawTx(); toast('Copia para hoy: revisa y guarda'); },
-    help: helpSheet, setup: setupSheet, suSave,
+    help: helpSheet, setup: setupSheet, suSave, suGoogle, suSkip,
+    suBrowser: () => { try { localStorage.setItem('mc_browser', '1'); } catch (e) { } setupSheet(); },
     suAdd: d => { const list = $('#su-' + d.k); list.insertAdjacentHTML('beforeend', suRow(d.k)); $('input', list.lastElementChild).focus(); },
     suRemove: (d, el) => el.closest('.su-row').remove(),
     dismissInstall: () => { try { localStorage.setItem('mc_noinstall', '1'); } catch (e) { } render(); },
@@ -877,8 +924,9 @@
     if (fresh) persist();
     const back = Sync.returned(); // volvimos de iniciar sesión en Google
     if (back && back.error) { syncErr = back.error; mcErrors.log('Drive: ' + back.error); }
-    if (back && !Store.inMemory()) { openDrive(); if (back.ok) doSync(true); else toast(back.error); }
-    else if (!S.setupDone) setupSheet();
+    if (back && !Store.inMemory() && S.setupDone) { openDrive(); if (back.ok) doSync(true); else toast(back.error); }
+    else if (back && back.ok && !Store.inMemory()) suGoogle();
+    else if (!S.setupDone) { if (back) suError = back.error || ''; setupSheet(); }
     if (!Store.inMemory()) { Store.persist(); if (!back && Sync.connected() && Sync.hasToken()) setTimeout(() => doSync(false), 1500); }
     Lock.watch(forgotPin);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (Sync.connected() && Sync.hasToken() && (Sync.pending() || Date.now() - Sync.lastSync() > 120000)) doSync(false); } });

@@ -9,7 +9,9 @@ Es una PWA: se publica como página web y se instala en el iPhone desde Safari c
    (Los repos públicos no contienen tus datos: la app va vacía de saldos; tus datos nunca se suben allí.)
 
 ## 2. Instalarla en el iPhone
-Abre la URL en **Safari** → Compartir ⬆︎ → **Agregar a pantalla de inicio**. Ábrela desde el ícono. Al primer arranque te pide lo que tienes hoy.
+Abre la URL en **Safari** → Compartir ⬆︎ → **Agregar a pantalla de inicio**. Ábrela desde el ícono.
+
+La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Más → Exportar → Respaldo JSON** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
 
 ## 3. Conectar Google Drive (una sola vez, gratis)
 
@@ -44,7 +46,13 @@ Se crea la carpeta **Mi Caja** en tu Drive con `finanzas.json`, `Resumen_para_Cl
 - Para recuperar datos en otro teléfono: **Importar respaldo** (fusiona por registro).
 
 ## Primer arranque
-La app no trae saldos, deudas ni pagos fijos: los pones tú.
+La app no trae saldos, deudas ni pagos fijos: los pones tú. Primero eliges:
+
+- **Continuar con Google:** guarda copia en tu Drive y, si ya tenías datos allí, los recupera.
+- **Importar respaldo:** carga un archivo que hayas exportado.
+- **Seguir sin Google:** los datos quedan solo en el teléfono; puedes conectar Drive después.
+
+Si no hay datos que recuperar, te pide:
 
 1. **Saldos de hoy** de Bancolombia, Nequi y Efectivo (sin contar lo que está en bolsillos). Puedes dejar en blanco lo que no uses.
 2. **Bolsillos** (opcional): uno por cada bolsillo que tengas, con su nombre y cuánto tiene.
@@ -57,7 +65,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 ## Bolsillos, deudas y ciclo
 - **Bolsillos:** **Más → Cuentas y bolsillos** (o toca los saldos en Inicio). Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
 - **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
-- **Deudas:** **Plan → ＋ Deuda**, cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
+- **Deudas:** **Más → Agregar deuda** (o **Plan → ＋ Agregar deuda**), cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** se agregan en **Plan**.
 - **Ciclo:** empieza el día en que registras un ingreso en la categoría **Salario**. Dos pagos con menos de 20 días de diferencia (quincenas) no lo parten. Sin salario registrado se usa el mes calendario. Si prefieres un día fijo, ponlo en **Más → Ajustes → Día de pago**.
 
@@ -78,7 +86,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Plan → Historial:** ingresos y gastos por ciclo, en qué se fue y ritmo frente al ciclo anterior.
 - **Más → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
 - **Plan → Recordatorios:** archivo para el Calendario del iPhone con tus pagos fijos.
-- **Más → Bloqueo con PIN y Face ID.** Protege la pantalla; no cifra los datos.
+- **Más → Bloqueo con PIN y Face ID.** Primero activa el PIN; luego toca **Usar también Face ID**. Protege la pantalla; no cifra los datos.
 - **Aviso de respaldo** en Inicio si pasan 7 días sin respaldar ni sincronizar.
 - **Repetir hoy:** abre un movimiento y cópialo con la fecha actual.
 

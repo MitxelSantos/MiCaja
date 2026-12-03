@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from playwright.sync_api import expect
 
-from smoke_base import iphone, setup, state, watch
+from smoke_base import iphone, setup, state, to_form, watch, welcome
 
 TODAY = datetime.date.today()
 SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -77,14 +77,9 @@ class FakeDrive:
         route.fulfill(status=400, headers=CORS, body="no simulado")
 
 
-def block_gsi(ctx):
-    ctx.route("https://accounts.google.com/gsi/**", lambda route: route.fulfill(content_type="application/javascript", body=""))
-
-
 def phone_with_drive(p, browser, drive):
     ctx = iphone(p, browser, service_workers="block")
     ctx.route("https://www.googleapis.com/**", drive.handle)
-    block_gsi(ctx)
     ctx.add_init_script(FAKE_GIS)
     return ctx
 
@@ -136,12 +131,14 @@ def test_drive_sincroniza_y_recupera(p, browsers, url):
     assert not errors, errors
     ctx.close()
 
-    # teléfono nuevo: desde el asistente se traen los datos y no se pisan con ceros
+    # teléfono nuevo: desde la bienvenida se traen los datos y no se pisan con ceros
     new = phone_with_drive(p, browsers["chromium"], drive)
     page = new.new_page()
     page.goto(url)
-    page.click("#sheet [data-act=drive]")
-    page.click("[data-act=syncNow]")
+    welcome(page)
+    page.click("[data-act=suGoogle]")
+    expect(page.locator("#toast")).to_contain_text("Recuperé tus datos")
+    expect(page.locator("#sheet")).to_have_count(0)
     expect(page.locator(".hero .big")).to_have_text("$5.679.000")
     assert json.loads(drive.named("finanzas.json")["content"])["accounts"][0]["opening"] == 5000000
     new.close()
@@ -160,7 +157,6 @@ def test_drive_por_redireccion(p, browsers, url):
         route.fulfill(content_type="text/html", body=f"<script>location.replace({json.dumps(back)})</script>")
 
     ctx.route("https://accounts.google.com/o/oauth2/**", google_login)
-    block_gsi(ctx)
     page = ctx.new_page()
     errors = watch(page)
     page.goto(url + "index.html")
@@ -181,6 +177,77 @@ def test_drive_por_redireccion(p, browsers, url):
     expect(page.locator("#drivebox")).to_contain_text("no reconocida")
     assert page.evaluate("sessionStorage.getItem('mc_gtok')") is None
     assert not errors, errors
+    ctx.close()
+
+
+def test_bienvenida_en_safari_pide_instalar(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    box = page.locator("#setupbox")
+    expect(box).to_contain_text("Primero instálala")
+    expect(page.locator("[data-act=suSave]")).to_have_count(0)  # no deja llenar saldos sin avisar
+    page.click("[data-act=suBrowser]")
+    expect(page.locator("[data-act=suGoogle]")).to_have_text("Continuar con Google")
+    page.click("[data-act=suSkip]")
+    expect(page.locator("[data-act=suSave]")).to_be_visible()
+    page.reload()
+    expect(box).not_to_contain_text("Primero instálala")  # ya lo decidió
+    assert not errors, errors
+    ctx.close()
+
+
+def installed_phone(p, browser, drive):
+    """La app abierta desde el ícono: va a la página de Google y vuelve."""
+    ctx = iphone(p, browser, service_workers="block")
+    ctx.add_init_script("Object.defineProperty(navigator, 'standalone', { value: true })")
+    ctx.route("https://www.googleapis.com/**", drive.handle)
+    answer = {"error": None}
+
+    def google_login(route):
+        q = {k: v[0] for k, v in parse_qs(urlparse(route.request.url).query).items()}
+        data = f"error={answer['error']}" if answer["error"] else f"access_token=secreto&expires_in=3600&scope={SCOPE}"
+        back = f"{q['redirect_uri']}#{data}&state={q['state']}"
+        route.fulfill(content_type="text/html", body=f"<script>location.replace({json.dumps(back)})</script>")
+
+    ctx.route("https://accounts.google.com/o/oauth2/**", google_login)
+    return ctx, answer
+
+
+def test_bienvenida_con_google_en_la_app_instalada(p, browsers, url):
+    drive = FakeDrive()
+    ctx, answer = installed_phone(p, browsers["chromium"], drive)
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    expect(page.locator("#setupbox")).not_to_contain_text("Primero instálala")
+
+    # Google no autoriza: se explica y se puede reintentar o seguir sin él
+    answer["error"] = "access_denied"
+    page.click("[data-act=suGoogle]")
+    expect(page.locator("#setupbox .alert")).to_contain_text("access_denied")
+    expect(page.locator("[data-act=suGoogle]")).to_have_text("Reintentar con Google")
+    expect(page.locator("[data-act=suSkip]")).to_be_visible()
+
+    # autoriza y no hay datos previos: pasa a los saldos y quedan sincronizando
+    answer["error"] = None
+    page.click("[data-act=suGoogle]")
+    expect(page.locator("#setupbox")).to_contain_text("Google conectado", timeout=10000)
+    setup(page)
+    expect(page.locator(".hero .big")).to_have_text("$5.680.000")
+    page.wait_for_timeout(6500)
+    assert json.loads(drive.named("finanzas.json")["content"])["setupDone"] is True
+    assert not errors, errors
+    ctx.close()
+
+    # otro teléfono con esa cuenta: recupera todo sin llenar nada
+    ctx, _ = installed_phone(p, browsers["chromium"], drive)
+    page = ctx.new_page()
+    page.goto(url)
+    page.click("[data-act=suGoogle]")
+    expect(page.locator(".hero .big")).to_have_text("$5.680.000", timeout=10000)
+    expect(page.locator("#sheet")).to_have_count(0)
     ctx.close()
 
 
@@ -265,9 +332,9 @@ def test_face_id(p, browsers, url):
     page = ctx.new_page()
     cdp = ctx.new_cdp_session(page)
     cdp.send("WebAuthn.enable")
-    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+    auth = cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
         "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
-        "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})
+        "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
     page.goto(url.replace("127.0.0.1", "localhost"))  # WebAuthn exige un nombre de dominio
     setup(page)
     open_more(page, "security")
@@ -277,8 +344,38 @@ def test_face_id(p, browsers, url):
     page.click("[data-act=faceOn]")
     expect(page.locator("#toast")).to_contain_text("Face ID activado")
     page.reload()
+    expect(page.locator("#lock")).to_have_count(0)  # se pide solo, sin tocar nada
+
+    # si el rostro no coincide, sigue bloqueado, queda anotado y el botón permite reintentar
+    cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
+    page.reload()
+    expect(page.locator("#lock .lk-msg")).to_have_text("Toca Face ID o escribe tu PIN")
+    assert "Face ID (al abrir)" in page.evaluate("mcErrors.text()")
+    cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": True})
     page.click("#lock [data-k=face]")
     expect(page.locator("#lock")).to_have_count(0)
+    ctx.close()
+
+
+def test_agregar_deuda_despues(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    open_more(page, "editDebt")
+    page.fill("#gform [name=name]", "Moto")
+    page.fill("#gform [name=balance]", "900000")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#toast")).to_contain_text("La ves en Plan")
+    page.click("#tabbar [data-t=plan]")
+    expect(page.locator("#view, body").first).to_contain_text("Moto")
+    page.click("button:has-text('Agregar deuda')")
+    page.fill("#gform [name=name]", "Amigo")
+    page.fill("#gform [name=balance]", "100000")
+    page.click("[data-act=formSave]")
+    assert [d["name"] for d in state(page)["debts"]] == ["Tarjeta", "Moto", "Amigo"]
+    assert not errors, errors
     ctx.close()
 
 
@@ -324,6 +421,7 @@ def test_asistente_generico(p, browsers, url):
     page = ctx.new_page()
     errors = watch(page)
     page.goto(url)
+    to_form(page)
     box = page.locator("#setupbox")
     for text in ("Bancolombia", "Nequi", "Efectivo"):
         expect(box).to_contain_text(text)
@@ -417,6 +515,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

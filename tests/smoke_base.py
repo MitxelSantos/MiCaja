@@ -32,7 +32,10 @@ def serve(directory):
 
 
 def iphone(p, browser, **extra):
-    return browser.new_context(**p.devices["iPhone 13"], locale="es-CO", **extra)
+    ctx = browser.new_context(**p.devices["iPhone 13"], locale="es-CO", **extra)
+    # ninguna prueba sale a internet: la librería de Google se reemplaza por un archivo vacío
+    ctx.route("https://accounts.google.com/gsi/**", lambda route: route.fulfill(content_type="application/javascript", body=""))
+    return ctx
 
 
 def watch(page):
@@ -41,8 +44,23 @@ def watch(page):
     return errors
 
 
+def welcome(page):
+    """Pasa el aviso "Primero instálala", que sale en el Safari del iPhone."""
+    expect(page.locator("#setupbox")).to_be_visible()
+    if page.locator("[data-act=suBrowser]").count():
+        page.click("[data-act=suBrowser]")
+
+
+def to_form(page):
+    welcome(page)
+    if page.locator("[data-act=suSkip]").count():
+        page.click("[data-act=suSkip]")
+    expect(page.locator("[data-act=suSave]")).to_be_visible()
+
+
 def setup(page, bank="5000000", cash="80000", pocket="600000", debt="5000000"):
     """Llena el asistente inicial con datos ficticios: un bolsillo y una deuda."""
+    to_form(page)
     page.fill("[data-su-acc=bank]", bank)
     page.fill("[data-su-acc=cash]", cash)
     page.click("[data-act=suAdd][data-k=pocket]")

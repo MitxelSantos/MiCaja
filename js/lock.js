@@ -34,8 +34,9 @@ const Lock = (() => {
     set('mc_face', b64(cred.rawId));
   }
   const removeFace = () => del('mc_face');
-  async function useFace() {
-    await navigator.credentials.get({ publicKey: { challenge: random(32), allowCredentials: [{ type: 'public-key', id: unb64(get('mc_face')) }], userVerification: 'required', timeout: 60000 } });
+  async function useFace(signal) {
+    // 'internal' = usar el Face ID de este teléfono, sin ofrecer llaves u otros dispositivos
+    await navigator.credentials.get({ signal, publicKey: { challenge: random(32), allowCredentials: [{ type: 'public-key', id: unb64(get('mc_face')), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
   }
 
   // Muestra la pantalla de bloqueo y resuelve cuando se desbloquea.
@@ -43,18 +44,29 @@ const Lock = (() => {
   function show(onForgot) {
     if (!enabled()) return Promise.resolve();
     return waiting || (waiting = new Promise(done => {
-      let pin = '', busy = false, blockedUntil = 0;
+      let pin = '', busy = false, blockedUntil = 0, face = null;
       if (document.activeElement) document.activeElement.blur(); // esconde el teclado
       const el = document.createElement('div'); el.id = 'lock';
       el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Mi Caja bloqueada');
       el.innerHTML = '<div class="lk-title">🔒 Mi Caja</div><div class="lk-msg">Escribe tu PIN</div><div class="lk-dots"></div>' +
         '<div class="lk-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('') +
-        `<button type="button" data-k="face" aria-label="Usar Face ID" ${hasFace() ? '' : 'style="visibility:hidden"'}>🙂</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Borrar">⌫</button></div>` +
+        `<button type="button" data-k="face" aria-label="Usar Face ID" ${hasFace() ? '' : 'style="visibility:hidden"'}>Face ID</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Borrar">⌫</button></div>` +
         '<button type="button" class="lk-ok" data-k="ok">Entrar</button><button type="button" class="lk-forgot" data-k="forgot">Olvidé mi PIN</button>';
       document.body.appendChild(el);
       const msg = t => { el.querySelector('.lk-msg').textContent = t; };
       const dots = () => { el.querySelector('.lk-dots').textContent = '●'.repeat(pin.length); };
-      const open = () => { del('mc_pinfails'); el.remove(); waiting = null; done(); };
+      const open = () => { if (face) face.abort(); face = null; del('mc_pinfails'); el.remove(); waiting = null; done(); };
+      // Se intenta solo al mostrar el bloqueo. Si iOS exige un toque, queda el botón "Face ID".
+      function tryFace(auto) {
+        if (face) face.abort();
+        const mine = face = new AbortController();
+        useFace(mine.signal).then(() => { if (face === mine) { face = null; open(); } }, e => {
+          if (face !== mine) return; // lo reemplazó otro intento o ya se abrió con PIN
+          face = null;
+          if (window.mcErrors) mcErrors.log(`Face ID (${auto ? 'al abrir' : 'botón'}): ${e.name} · ${e.message}`);
+          msg(auto ? 'Toca Face ID o escribe tu PIN' : 'Face ID no funcionó: usa tu PIN');
+        });
+      }
       async function submit() {
         if (busy || pin.length < 4) return;
         const wait = Math.ceil((blockedUntil - Date.now()) / 1000);
@@ -72,11 +84,12 @@ const Lock = (() => {
         const k = e.target.dataset.k; if (!k) return;
         if (k === 'ok') return submit();
         if (k === 'forgot') return onForgot && onForgot();
-        if (k === 'face') return useFace().then(open, () => msg('Face ID no funcionó: usa tu PIN'));
+        if (k === 'face') return tryFace(false);
         if (k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += k;
         dots();
         if (pin.length === 6) submit();
       });
+      if (hasFace()) tryFace(true);
     }));
   }
   function watch(onForgot) {

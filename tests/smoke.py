@@ -17,7 +17,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 import smoke_extras
-from smoke_base import iphone, serve, setup, state, watch
+from smoke_base import iphone, serve, setup, state, watch, welcome
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE_FILES = ["index.html", "styles.css", "sw.js", "manifest.webmanifest", "js", "icons"]
@@ -28,7 +28,7 @@ def test_flujo_diario(p, webkit, url):
     page = ctx.new_page()
     errors = watch(page)
     page.goto(url)
-    expect(page.get_by_text("Bienvenido a Mi Caja")).to_be_visible()
+    expect(page.locator("#setupbox")).to_be_visible()
     setup(page)
     expect(page.locator(".hero .big")).to_have_text("$5.680.000")
 
@@ -118,7 +118,7 @@ def test_sin_configurar_no_registra(p, webkit, url):
     page.goto(url)
     page.click("#sheet [data-act=closeSheet].x")
     page.click("[data-act=fav][data-id=f_gas]")
-    expect(page.get_by_text("Bienvenido a Mi Caja")).to_be_visible()
+    expect(page.locator("#setupbox")).to_be_visible()  # vuelve a la bienvenida
     assert state(page)["tx"] == []
     ctx.close()
 
@@ -166,6 +166,7 @@ def test_restaurar_respaldo_en_telefono_nuevo(p, webkit, url):
     new = iphone(p, webkit, service_workers="block")
     page = new.new_page()
     page.goto(url)
+    welcome(page)
     page.set_input_files("#impfile", files=[{"name": "respaldo.json", "mimeType": "application/json", "buffer": backup.encode()}])
     expect(page.locator(".hero .big")).to_have_text("$5.680.000")
     new.close()
