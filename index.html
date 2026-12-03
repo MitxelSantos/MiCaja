@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Mi Caja</title>
+<meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1511" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mi Caja">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<script>
+/* Registro de errores. Va en línea y antes de todo para funcionar aunque no cargue ningún otro archivo.
+   Escrito en JavaScript antiguo a propósito, para que también corra en versiones viejas de iOS. */
+(function () {
+  var KEY = 'mc_errlog', MAX = 30, mem = [], panel = null, count = 0;
+  function read() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return mem; } }
+  function write(list) { mem = list; try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { } }
+  function log(msg) { var l = read(); l.push({ at: new Date().toISOString(), msg: String(msg).slice(0, 600) }); write(l.slice(-MAX)); }
+  function text() {
+    return 'Mi Caja ' + (window.MC_VERSION || '(sin versión)') + '\n' + navigator.userAgent + '\n\n' +
+      read().map(function (e) { return e.at + '  ' + e.msg; }).join('\n');
+  }
+  function copy(t) {
+    function old() { var a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (e) { } a.remove(); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(old); else old();
+  }
+  /* Descarga de nuevo la app. Borra solo el caché de archivos; tus datos no se tocan. */
+  function repair() {
+    if (navigator.onLine === false) return alert('Necesitas internet para reparar la app.');
+    var jobs = [];
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) jobs.push(navigator.serviceWorker.getRegistration().then(function (r) { return r && r.unregister(); }));
+    if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('micaja-') === 0; }).map(function (k) { return caches.delete(k); })); }));
+    Promise.all(jobs).then(reload, reload);
+    function reload() { location.reload(); }
+  }
+  function button(label, fn) {
+    var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.style.cssText = 'font:600 14px -apple-system,sans-serif;border:0;border-radius:9px;padding:8px 12px;margin:8px 8px 0 0;background:#fff;color:#8f1f0e';
+    b.onclick = function (ev) { ev.stopPropagation(); fn(b); }; return b;
+  }
+  function show(msg) {
+    if (!document.body) return document.addEventListener('DOMContentLoaded', function () { show(msg); });
+    if (!panel) {
+      panel = document.createElement('div'); panel.id = 'errpanel'; panel.setAttribute('role', 'alert');
+      panel.style.cssText = 'position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top, 0px) + 8px);z-index:1000;background:#a8240f;color:#fff;border-radius:14px;padding:12px 14px;font:13px/1.4 -apple-system,sans-serif;max-height:60vh;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.4);word-break:break-word';
+      var h = document.createElement('b'); h.textContent = 'Ocurrió un error';
+      var list = document.createElement('div'); list.className = 'errlist';
+      panel.appendChild(h); panel.appendChild(list);
+      panel.appendChild(button('Copiar', function (b) { copy(text()); b.textContent = 'Copiado ✓'; }));
+      panel.appendChild(button('Reparar app', repair));
+      panel.appendChild(button('Cerrar', function () { panel.remove(); panel = null; count = 0; }));
+      document.body.appendChild(panel);
+    }
+    if (++count > 6) return;
+    var p = document.createElement('div'); p.style.marginTop = '6px'; p.textContent = msg;
+    panel.querySelector('.errlist').appendChild(p);
+  }
+  function report(msg) { log(msg); show(msg); }
+  window.mcErrors = { log: log, report: report, list: read, text: text, copy: copy, repair: repair, clear: function () { write([]); } };
+
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t !== window && t.tagName) {
+      var url = t.src || (t.rel === 'stylesheet' && t.href) || '';
+      if ((t.tagName === 'SCRIPT' || t.tagName === 'LINK') && url.indexOf(location.origin) === 0) report('No se pudo cargar el archivo ' + url.slice(location.origin.length));
+      return;
+    }
+    report((e.message || 'Error desconocido') + (e.filename ? ' — ' + e.filename.split(/[?#]/)[0].split('/').pop() + ':' + e.lineno + ':' + e.colno : ''));
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) { var r = e.reason; report('Error: ' + ((r && (r.message || r.name)) || r)); });
+  window.addEventListener('load', function () { setTimeout(function () { if (!window.MC_BOOTED) report('La app no terminó de arrancar.'); }, 15000); });
+})();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app"><p style="text-align:center;opacity:.6;padding:40px 0">Cargando Mi Caja…</p></div>
+<nav id="tabbar">
+  <button data-act="tab" data-t="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span>Hoy</span></button>
+  <button data-act="tab" data-t="mov"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v14m0 0-3-3m3 3 3-3M17 20V6m0 0-3 3m3-3 3 3"/></svg><span>Movimientos</span></button>
+  <button class="fab" data-act="new" aria-label="Registrar"><b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></b></button>
+  <button data-act="tab" data-t="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9zM15 3.5V9h5.5A9 9 0 0 0 15 3.5z"/></svg><span>Plan</span></button>
+  <button data-act="tab" data-t="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg><span>Más</span></button>
+</nav>
+<div id="toast" role="status"></div>
+<script src="js/version.js"></script>
+<script src="js/core.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/store.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/lock.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/importer.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+.venv/
+node_modules/
+__pycache__/
+.vscode/
+test-results/
+*.local.json
+datos-personales*.json
+micaja-respaldo-*.json
+micaja-*.csv

@@ -1,0 +1,2 @@
+# Solo para las pruebas de navegador (no hace falta para usar la app)
+playwright==1.65.3

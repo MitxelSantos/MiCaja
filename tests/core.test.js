@@ -1,0 +1,299 @@
+const assert = require('assert');
+const Core = require('../js/core.js');
+const Seed = require('../js/seed.js');
+const fixture = require('./fixture.js');
+let n = 0; const t = (name, f) => { f(); n++; console.log('ok -', name); };
+
+function base() {
+  const s = fixture();
+  s.setupDone = true; s.setupDate = '2026-11-01';
+  s.accounts.find(a => a.id === 'bank').opening = 2000000;
+  s.accounts.find(a => a.id === 'cash').opening = 18000;
+  s.accounts.find(a => a.id === 'seguro').opening = 600000;
+  const ic = s.debts.find(d => d.id === 'd_estudio'); ic.startBalance = ic.original = 5000000; ic.rate = 10;
+  const ma = s.debts.find(d => d.id === 'd_cuotas'); ma.startBalance = ma.original = 3 * 250000;
+  return s;
+}
+const tx = (o) => Object.assign({ id: Core.uid(), updated: Date.now(), date: '2026-12-02', amount: 0 }, o);
+
+t('ciclo salarial', () => {
+  assert.deepStrictEqual(Core.cycleFor('2026-12-02', 13), { start: '2026-11-13', end: '2026-12-12', next: '2026-12-13', days: 30 });
+  assert.strictEqual(Core.cycleFor('2026-12-13', 13).start, '2026-12-13');
+  assert.strictEqual(Core.cycleFor('2027-01-05', 13).start, '2026-12-13');
+  assert.strictEqual(Core.cycleFor('2026-03-01', 13).end, '2026-03-12');
+});
+t('saldos y transferencias', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 4000000, cat: 'Salario', date: '2026-11-13' }));
+  s.tx.push(tx({ type: 'transfer', account: 'bank', to: 'cash', amount: 100000 }));
+  s.tx.push(tx({ type: 'expense', account: 'cash', amount: 45000, group: 'surv', cat: 'gasolina' }));
+  const tt = Core.totals(s);
+  assert.strictEqual(tt.byAccount.bank, 2000000 + 4000000 - 100000);
+  assert.strictEqual(tt.byAccount.cash, 18000 + 100000 - 45000);
+  assert.strictEqual(tt.total, 2000000 + 4000000 - 45000 + 18000 + 600000);
+  assert.strictEqual(tt.available, tt.total - 600000);
+});
+t('borrados no cuentan', () => {
+  const s = base(); const x = tx({ type: 'expense', account: 'bank', amount: 1000, group: 'life', cat: 'otros' });
+  s.tx.push(x); x.deleted = true;
+  assert.strictEqual(Core.totals(s).byAccount.bank, 2000000);
+});
+t('deuda: progreso, intereses y cuotas', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'debt', debtId: 'd_cuotas', account: 'bank', amount: 250000 }));
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', account: 'bank', amount: 200000, interest: 50000 }));
+  const m = Core.debtInfo(s, s.debts.find(d => d.id === 'd_cuotas'));
+  assert.strictEqual(m.balance, 500000); assert.strictEqual(m.cuotasLeft, 2);
+  const i = Core.debtInfo(s, s.debts.find(d => d.id === 'd_estudio'));
+  assert.strictEqual(i.balance, 5000000 - 150000);
+  const ov = Core.debtOverall(s);
+  assert.ok(Math.abs(ov.progress - (1 - (500000 + 4850000) / (750000 + 5000000))) < 1e-9);
+});
+t('avalancha ordena por tasa', () => {
+  const s = base(); const tu = s.debts.find(d => d.id === 'd_tarjeta'); tu.startBalance = tu.original = 1000000;
+  const order = Core.avalanche(s).map(i => i.d.id);
+  assert.deepStrictEqual(order, ['d_tarjeta', 'd_estudio', 'd_cuotas']);
+});
+t('payoffMonths', () => {
+  assert.strictEqual(Core.payoffMonths(1200, 100, 0), 12);
+  assert.strictEqual(Core.payoffMonths(1000, 5, 30), Infinity);
+  assert.ok(Core.payoffMonths(5000000, 200000, 12) > 25);
+});
+t('obligaciones del ciclo y estados', () => {
+  const s = base();
+  let ob = Core.obligations(s, '2026-12-02'); // ciclo 13 nov – 12 dic
+  const pen = ob.find(o => o.rec.id === 'r_seguro');
+  assert.strictEqual(pen.due, '2026-12-05'); assert.strictEqual(pen.status, 'soon');
+  assert.strictEqual(Core.obligations(s, '2026-11-30').find(o => o.rec.id === 'r_seguro').status, 'pending');
+  const ice = ob.find(o => o.rec.id === 'r_estudio'); assert.strictEqual(ice.due, '2026-11-15'); assert.strictEqual(ice.status, 'overdue');
+  assert.ok(!ob.find(o => o.rec.id === 'r_pausado'), 'inactivos fuera');
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', account: 'bank', amount: 220000, recId: 'r_estudio', date: '2026-11-15' }));
+  ob = Core.obligations(s, '2026-12-02');
+  assert.strictEqual(ob.find(o => o.rec.id === 'r_estudio').status, 'paid');
+  assert.strictEqual(Core.obligations(s, '2026-12-06').find(o => o.rec.id === 'r_seguro').status, 'overdue');
+});
+t('alertas: vencido, fondeo, presupuesto', () => {
+  const s = base();
+  let al = Core.alerts(s, '2026-12-02');
+  assert.ok(al.some(a => a.key === 'due:r_estudio' && a.level === 'danger'));
+  s.accounts.find(a => a.id === 'seguro').opening = 100000;
+  al = Core.alerts(s, '2026-12-02');
+  assert.ok(al.some(a => a.key === 'fund:seguro' && a.level === 'danger'));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 190000, group: 'surv', cat: 'gasolina' }));
+  al = Core.alerts(s, '2026-12-02');
+  assert.ok(al.some(a => a.key.startsWith('over:surv|gasolina') && a.level === 'danger'));
+});
+t('ahorro proyectado y meta rota', () => {
+  const s = base(); s.settings.savingsGoal = 1500000;
+  const pr = Core.projection(s, '2026-12-02');
+  assert.ok(pr.projectedSavings < pr.income);
+  s.settings.savingsGoal = 99999999;
+  assert.ok(Core.alerts(s, '2026-12-02').some(a => a.key === 'savings'));
+});
+t('impacto de un gasto (alerta inmediata)', () => {
+  const s = base(); s.settings.savingsGoal = 0;
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 4000000, cat: 'Salario', date: '2026-11-13' }));
+  const imp0 = Core.impactOf(s, tx({ type: 'expense', account: 'bank', amount: 20000, group: 'life', cat: 'hormiga' }), '2026-12-02');
+  assert.ok(imp0.savingsAfter < imp0.savingsBefore);
+  const big = Core.impactOf(s, tx({ type: 'expense', account: 'bank', amount: 8000000, group: 'life', cat: 'otros' }), '2026-12-02');
+  assert.ok(big.alerts.some(a => a.key === 'neg:bank'));
+});
+t('merge por updated y tombstones', () => {
+  const a = base(), b = JSON.parse(JSON.stringify(a));
+  const x = tx({ id: 'x1', type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'otros', updated: 100 });
+  a.tx.push(x); b.tx.push(Object.assign({}, x, { updated: 200, deleted: true }));
+  b.tx.push(tx({ id: 'y1', type: 'income', account: 'bank', amount: 5, updated: 50 }));
+  const m = Core.mergeStates(a, b);
+  assert.strictEqual(m.tx.find(r => r.id === 'x1').deleted, true);
+  assert.ok(m.tx.find(r => r.id === 'y1'));
+  assert.strictEqual(m.tx.length, 2);
+});
+t('export resumen y csv', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'expense', account: 'cash', amount: 45000, group: 'surv', cat: 'gasolina', note: 'tanque | prueba' }));
+  const md = Core.exportSummary(s, '2026-12-02');
+  assert.ok(md.includes('Saldo Actual Total') && md.includes('Gasolina') && md.includes('$45.000'));
+  assert.ok(Core.exportCSV(s).split('\n').length === 2);
+});
+t('money', () => { assert.strictEqual(Core.money(4000000), '$4.000.000'); assert.strictEqual(Core.money(-1500), '-$1.500'); });
+t('sugerencia', () => { const s = base(); assert.ok(Core.suggestion(s, '2026-12-02').length > 10); });
+t('promedio automático de categorías variables', () => {
+  const s = base(); s.setupDate = '2026-09-01';
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 200000, group: 'surv', cat: 'gasolina', date: '2026-10-20' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 100000, group: 'surv', cat: 'gasolina', date: '2026-09-20' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 999999, group: 'surv', cat: 'gasolina', date: '2026-08-20' })); // ciclo parcial: se ignora
+  const row = Core.cycleSummary(s, '2026-12-02').rows.find(r => r.key === 'surv|gasolina');
+  assert.strictEqual(row.auto, true); assert.strictEqual(row.budget, 150000);
+  s.categories.find(c => c.id === 'gasolina').useAvg = false;
+  assert.strictEqual(Core.cycleSummary(s, '2026-12-02').rows.find(r => r.key === 'surv|gasolina').budget, 160000);
+});
+t('alerta de saldos de deuda desactualizados', () => {
+  const s = base(); s.setupDate = '2026-10-01';
+  assert.ok(Core.alerts(s, '2026-12-02').some(a => a.key === 'debtsync'));
+  s.debts.forEach(d => d.balAt = '2026-12-01');
+  assert.ok(!Core.alerts(s, '2026-12-02').some(a => a.key === 'debtsync'));
+});
+t('CSV con periodo, separador y deudas/fijos', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 5, group: 'life', cat: 'otros', date: '2026-10-01' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 6, group: 'life', cat: 'otros', date: '2026-12-01' }));
+  assert.strictEqual(Core.exportCSV(s, { from: '2026-11-13', sep: ';' }).split('\n').length, 2);
+  assert.ok(Core.exportCSV(s, { sep: ';' }).split('\n')[0].includes(';'));
+  assert.ok(Core.exportDebtsCSV(s, ';').includes('Crédito de estudio'));
+  assert.ok(Core.exportFixedCSV(s, ';').includes('Seguro'));
+});
+t('restaurar un respaldo en un teléfono nuevo conserva los datos', () => {
+  const backup = base(); // datos reales, más antiguos que la instalación nueva
+  backup.accounts.forEach(a => a.updated = 1000);
+  backup.debts.forEach(d => d.updated = 1000);
+  backup.settings = Object.assign({}, backup.settings, { savingsGoal: 500000, updated: 1000 });
+  const m = Core.mergeStates(Seed.create(), backup);
+  assert.strictEqual(m.accounts.find(a => a.id === 'bank').opening, 2000000);
+  assert.strictEqual(m.debts.find(d => d.id === 'd_estudio').startBalance, 5000000);
+  assert.strictEqual(m.settings.savingsGoal, 500000);
+  assert.strictEqual(m.setupDone, true);
+});
+t('categorías del registro rápido: primero las más usadas', () => {
+  const s = base();
+  assert.strictEqual(Core.quickCats(s, '2026-12-02')[0].id, 'mercado'); // sin historial: variables primero
+  for (let i = 0; i < 3; i++) s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'hormiga' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'surv', cat: 'gasolina' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'salud', date: '2026-01-01' })); // muy viejo
+  assert.deepStrictEqual(Core.quickCats(s, '2026-12-02').slice(0, 3).map(c => c.id), ['hormiga', 'gasolina', 'mercado']);
+});
+t('historial por ciclos', () => {
+  const s = base(); s.setupDate = '2026-10-20';
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 1000, cat: 'Salario', date: '2026-11-13' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 300, group: 'surv', cat: 'gasolina', date: '2026-10-25' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 400, group: 'surv', cat: 'gasolina', date: '2026-12-01' }));
+  s.tx.push(tx({ type: 'transfer', account: 'bank', to: 'cash', amount: 999, date: '2026-12-01' }));
+  const h = Core.history(s, '2026-12-02');
+  assert.deepStrictEqual(h.map(c => [c.start, c.income, c.spent, c.current, c.partial]), [['2026-10-13', 0, 300, false, true], ['2026-11-13', 1000, 400, true, false]]);
+  assert.deepStrictEqual(h[1].byCat, [{ name: 'Gasolina', amount: 400 }]);
+});
+t('ritmo de gasto acumulado', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 100, group: 'life', cat: 'otros', date: '2026-11-13' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 50, group: 'life', cat: 'otros', date: '2026-11-15' }));
+  const p = Core.pace(s, '2026-11-16');
+  assert.deepStrictEqual(p.current, [100, 100, 150, 150]);
+  assert.strictEqual(p.previous, null);
+});
+t('aviso de respaldo', () => {
+  const s = base(), day = 86400000, now = 100 * day;
+  assert.strictEqual(Core.backupDue(s, 0, now), null); // sin movimientos
+  for (let i = 0; i < 3; i++) s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'otros' }));
+  assert.deepStrictEqual(Core.backupDue(s, 0, now), { days: null });
+  assert.strictEqual(Core.backupDue(s, now - 6 * day, now), null);
+  assert.deepStrictEqual(Core.backupDue(s, now - 8 * day, now), { days: 8 });
+});
+t('recordatorios .ics', () => {
+  const s = base(); s.recurring.find(r => r.id === 'r_gym').day = 31;
+  const ics = Core.exportICS(s, '2026-12-10');
+  assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n') && ics.endsWith('END:VCALENDAR\r\n'));
+  assert.strictEqual(ics.split('BEGIN:VEVENT').length - 1, s.recurring.filter(r => r.active !== false).length);
+  assert.ok(ics.includes('RRULE:FREQ=MONTHLY;BYMONTHDAY=5\r\n'));
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20270105'), 'el 5 de diciembre ya pasó');
+  assert.ok(ics.includes('BYMONTHDAY=28,29,30,31;BYSETPOS=-1'));
+  assert.ok(!ics.includes('pausado'), 'los pausados no');
+});
+t('importar: montos y fechas', () => {
+  const cases = { '1.234.567': 1234567, '1,234,567.50': 1234568, '-45.000': -45000, '(45.000)': -45000, '$ 45.000-': -45000, '45000.00': 45000, '1.234,5': 1235, '-.50': -1, 'abc': null, '': null };
+  for (const k of Object.keys(cases)) assert.strictEqual(Core.parseAmount(k), cases[k], k);
+  assert.strictEqual(Core.parseDate('03/04/2026'), '2026-04-03');
+  assert.strictEqual(Core.parseDate('03/04/2026', 'mdy'), '2026-03-04');
+  assert.strictEqual(Core.parseDate('2026/11/30'), '2026-11-30');
+  assert.strictEqual(Core.parseDate('20261130'), '2026-11-30');
+  assert.strictEqual(Core.parseDate('5 nov 2026'), '2026-11-05');
+  assert.strictEqual(Core.parseDate('31/02/2026'), null);
+});
+t('importar: columnas, repetidos y sugerencias', () => {
+  const s = base(); // arranque 2026-11-01
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 45000, group: 'surv', cat: 'gasolina', date: '2026-11-20' }));
+  const csv = 'Banco de ejemplo;;;\nFECHA;DESCRIPCIÓN;VALOR;SALDO\n21/11/2026;COMPRA EDS TERPEL 123;-45.000;900.000\n' +
+    '22/11/2026;"COMPRA EXITO; CALLE 5";-60.000;840.000\n15/11/2026;PAGO TIGO;-35.000;800.000\n23/11/2026;RETIRO CAJERO;-100.000;600.000\n' +
+    '13/11/2026;PAGO DE NOMINA;4.000.000;4.600.000\n20/10/2026;COMPRA VIEJA;-5.000;1\n';
+  const rows = Core.parseDelimited(csv), map = Core.guessMapping(rows);
+  assert.deepStrictEqual([map.header, map.date, map.desc, map.amount], [1, 0, 1, 2]);
+  const c = Core.importCandidates(s, rows, map, 'bank', '2026-12-02');
+  const by = d => c.find(x => x.desc.includes(d));
+  assert.strictEqual(c.length, 6);
+  assert.strictEqual(by('TERPEL').reason, 'ya registrado');
+  assert.strictEqual(by('EXITO').what, 'e|surv|mercado');
+  assert.strictEqual(by('TIGO').what, 'r|r_celular');
+  assert.strictEqual(by('CAJERO').what, 't|cash');
+  assert.strictEqual(by('NOMINA').what, 'i|Salario');
+  assert.strictEqual(by('VIEJA').include, false);
+  const tigo = Core.importTx(s, by('TIGO'));
+  assert.deepStrictEqual([tigo.type, tigo.recId, tigo.cat], ['expense', 'r_celular', 'celular']);
+  // volver a importar el mismo archivo no duplica, ni siquiera si borraste el movimiento
+  s.tx.push(Object.assign(Core.importTx(s, by('EXITO')), { deleted: true }));
+  assert.strictEqual(Core.importCandidates(s, rows, map, 'bank', '2026-12-02').find(x => x.desc.includes('EXITO')).include, false);
+});
+t('importar: columnas de débito y crédito, y categoría aprendida', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'salidas', note: 'Compra La Terraza 0001' }));
+  const rows = Core.parseDelimited('Fecha,Detalle,Débito,Crédito\n2026-11-20,COMPRA LA TERRAZA 99,"30,000",\n2026-11-21,Abono,,"10,000"\n');
+  const map = Core.guessMapping(rows);
+  assert.deepStrictEqual([map.amount, map.debit, map.credit], [-1, 2, 3]);
+  const c = Core.importCandidates(s, rows, map, 'bank', '2026-12-02');
+  assert.deepStrictEqual(c.map(x => [x.value, x.what]), [[-30000, 'e|life|salidas'], [10000, 'i|Otro ingreso']]);
+});
+t('arranque genérico: sin datos de nadie', () => {
+  const s = Seed.create();
+  assert.deepStrictEqual(s.accounts.map(a => a.name), ['Bancolombia', 'Nequi', 'Efectivo']);
+  assert.strictEqual(s.debts.length + s.recurring.length, 0);
+  assert.ok(s.categories.every(c => !c.budget) && s.favorites.every(f => !f.amount));
+  assert.strictEqual(s.settings.payday + s.settings.expectedIncome + s.settings.savingsGoal, 0);
+});
+t('asistente: saldos, bolsillos y las deudas que se quieran', () => {
+  const s = Core.applySetup(Seed.create(), { balances: { bank: 1000, nequi: 500, cash: 100 }, pockets: [{ name: 'Viaje', amount: 300 }],
+    debts: [{ name: 'Tarjeta', balance: 900, plan: 100, rate: 25 }, { name: 'Amigo', balance: 200 }] }, '2026-12-02');
+  const tt = Core.totals(s);
+  assert.deepStrictEqual([tt.total, tt.available], [1900, 1600]);
+  assert.deepStrictEqual(Core.avalanche(s).map(i => [i.d.name, i.balance]), [['Tarjeta', 900], ['Amigo', 200]]);
+  assert.strictEqual(s.setupDate, '2026-12-02');
+});
+const auto = salaries => { const s = Seed.create(); salaries.forEach(d => s.tx.push(tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1000, date: d }))); return s; };
+const cyc = (s, d) => { const c = Core.cycleOf(s, d); return [c.start, c.end]; };
+t('ciclo automático: sin salario es el mes calendario', () => {
+  assert.deepStrictEqual(cyc(auto([]), '2026-12-02'), ['2026-12-01', '2026-12-31']);
+});
+t('ciclo automático: arranca el día que se registra el salario', () => {
+  const s = auto(['2026-10-14', '2026-11-12']);
+  assert.deepStrictEqual(cyc(s, '2026-12-02'), ['2026-11-12', '2026-12-11']);
+  assert.deepStrictEqual(cyc(s, '2026-11-11'), ['2026-10-14', '2026-11-11']);
+  assert.deepStrictEqual(cyc(s, '2026-10-05'), ['2026-10-01', '2026-10-13']); // antes del primer salario
+  assert.deepStrictEqual(cyc(s, '2026-12-20'), ['2026-11-12', '2026-12-20']); // el salario se demora
+  assert.deepStrictEqual(cyc(s, '2027-03-05'), ['2027-03-01', '2027-03-31']); // meses sin registrar
+});
+t('ciclo automático: dos quincenas no parten el ciclo', () => {
+  const s = auto(['2026-10-15', '2026-10-30', '2026-11-15', '2026-11-30']);
+  assert.deepStrictEqual(Core.salaryAnchors(s), ['2026-10-15', '2026-11-15']);
+  assert.strictEqual(Core.cycleSummary(s, '2026-12-02').income, 2000);
+});
+t('sin ingreso registrado no se alerta por ahorro', () => {
+  const s = Core.applySetup(Seed.create(), { balances: { bank: 100000 } }, '2026-12-01');
+  assert.ok(!Core.alerts(s, '2026-12-02').some(a => a.key === 'savings'));
+  assert.strictEqual(Core.impactOf(s, tx({ type: 'expense', account: 'bank', amount: 10, group: 'life', cat: 'otros' }), '2026-12-02').incomeKnown, false);
+  assert.ok(Core.exportSummary(s, '2026-12-02').includes('Ingreso esperado: sin definir'));
+});
+t('quitar un bolsillo', () => {
+  const s = Core.applySetup(Seed.create(), { balances: { bank: 100 }, pockets: [{ name: 'Viaje', amount: 50 }] }, '2026-12-01');
+  const p = s.accounts.find(a => a.name === 'Viaje');
+  assert.ok(Core.closeAccountBlocker(s, p.id).includes('$50'));
+  s.tx.push(tx({ type: 'transfer', account: p.id, to: 'bank', amount: 50 }));
+  assert.strictEqual(Core.closeAccountBlocker(s, p.id), '');
+  p.deleted = true;
+  assert.strictEqual(Core.totals(s).total, 150); // el dinero no se pierde
+  assert.strictEqual(Core.accName(s, p.id), 'Viaje');
+  assert.ok(Core.closeAccountBlocker(s, 'nequi').includes('favoritos'));
+});
+t('pago mensual de una deuda', () => {
+  const s = Core.applySetup(Seed.create(), { debts: [{ name: 'Moto', balance: 900, plan: 100 }] }, '2026-12-01');
+  const d = s.debts[0];
+  assert.strictEqual(Core.setDebtPayment(s, d, null, 'bank'), null);
+  Core.setDebtPayment(s, d, 10, 'bank'); d.plan = 150; Core.setDebtPayment(s, d, 12, 'nequi');
+  assert.deepStrictEqual(s.recurring.map(r => [r.amount, r.day, r.account, r.debtId]), [[150, 12, 'nequi', d.id]]);
+});
+console.log(`\n${n} pruebas OK`);

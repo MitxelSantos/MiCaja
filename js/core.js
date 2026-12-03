@@ -1,0 +1,611 @@
+/* Mi Caja — lógica central (sin DOM). Funciona en navegador y en Node (tests). */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Core = factory();
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict';
+
+  const GROUPS = { surv: 'Supervivencia (Fijos)', life: 'Estilo de Vida (Variables)', debt: 'Deudas', edu: 'Educación/Inversión' };
+  const GROUP_ORDER = ['surv', 'life', 'debt', 'edu'];
+  const INCOME_SOURCES = ['Salario', 'Honorarios / extra', 'Reembolso', 'Cruce / depósito devuelto', 'Otro ingreso'];
+  const TYPE_LABEL = { expense: 'Gasto', income: 'Ingreso', transfer: 'Transferencia', debt: 'Pago deuda', adjust: 'Ajuste' };
+
+  // ---------- utilidades ----------
+  const pad = n => String(n).padStart(2, '0');
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const todayStr = () => ymd(new Date());
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return { y, m, d }; };
+  const toUTC = s => { const p = parse(s); return Date.UTC(p.y, p.m - 1, p.d); };
+  const fromUTC = ms => { const d = new Date(ms); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); };
+  const addDays = (s, n) => fromUTC(toUTC(s) + n * 86400000);
+  const diffDays = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 86400000);
+  const dim = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  function mkDate(y, m, d) {
+    while (m > 12) { m -= 12; y++; }
+    while (m < 1) { m += 12; y--; }
+    return y + '-' + pad(m) + '-' + pad(Math.min(d, dim(y, m)));
+  }
+  const sum = (arr, f) => arr.reduce((s, x) => s + (f ? f(x) : x), 0);
+  const money = n => {
+    n = Math.round(n || 0);
+    return (n < 0 ? '-' : '') + '$' + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  };
+  const pctStr = (x, d = 0) => x == null || !isFinite(x) ? '—' : (x * 100).toFixed(d) + '%';
+  const live = s => (s.tx || []).filter(t => !t.deleted);
+  const act = a => (a || []).filter(r => !r.deleted);
+  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const DIA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  function fdate(s) {
+    const p = parse(s); const dow = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
+    return DIA[dow] + ' ' + p.d + ' ' + MES[p.m - 1];
+  }
+  const monthYear = ms => { const d = new Date(ms); return MES[d.getMonth()] + ' ' + d.getFullYear(); };
+
+  // ---------- ciclo salarial ----------
+  function cycleFor(dateStr, payday) {
+    const { y, m, d } = parse(dateStr);
+    const start = d >= payday ? mkDate(y, m, payday) : mkDate(y, m - 1, payday);
+    const sp = parse(start);
+    const next = mkDate(sp.y, sp.m + 1, payday);
+    return { start, end: addDays(next, -1), next, days: diffDays(start, next) };
+  }
+  // Días de salario que abren ciclo. Con pagos quincenales o extras solo cuenta uno cada 20 días o más.
+  function salaryAnchors(state) {
+    const out = [];
+    for (const d of live(state).filter(t => t.type === 'income' && t.cat === 'Salario').map(t => t.date).sort())
+      if (!out.length || diffDays(out[out.length - 1], d) >= 20) out.push(d);
+    return out;
+  }
+  const span = (start, end) => ({ start, end, next: addDays(end, 1), days: diffDays(start, end) + 1 });
+  /* Ciclo que contiene `date`.
+     Con día de pago fijo: de ese día al anterior del mes siguiente.
+     Automático (payday 0): desde el salario registrado hasta el siguiente; sin salarios, el mes calendario. */
+  function cycleOf(state, date) {
+    const payday = state.settings.payday;
+    if (payday) return cycleFor(date, payday);
+    const anchors = salaryAnchors(state), month = cycleFor(date, 1);
+    let i = -1; while (i + 1 < anchors.length && anchors[i + 1] <= date) i++;
+    if (i < 0) return anchors.length && anchors[0] <= month.end ? span(month.start, addDays(anchors[0], -1)) : month;
+    const a = anchors[i];
+    if (anchors[i + 1]) return span(a, addDays(anchors[i + 1], -1));
+    const p = parse(a), expected = addDays(mkDate(p.y, p.m + 1, p.d), -1);
+    if (date <= expected) return span(a, expected);
+    if (diffDays(expected, date) <= 15) return span(a, date); // el salario se está demorando
+    const after = addDays(expected, 1); // meses sin registrar salario: se vuelve al mes calendario
+    return span(month.start > after ? month.start : after, month.end);
+  }
+  function dueInCycle(day, cy) {
+    const sp = parse(cy.start);
+    for (const off of [0, 1]) {
+      const dt = mkDate(sp.y, sp.m + off, day);
+      if (dt >= cy.start && dt <= cy.end) return dt;
+    }
+    return null;
+  }
+
+  // ---------- saldos ----------
+  function txEffects(t) {
+    switch (t.type) {
+      case 'income': case 'adjust': return [[t.account, t.amount]];
+      case 'expense': case 'debt': return [[t.account, -t.amount]];
+      case 'transfer': return [[t.account, -t.amount], [t.to, t.amount]];
+    }
+    return [];
+  }
+  function balances(state) {
+    const b = {};
+    for (const a of act(state.accounts)) b[a.id] = a.opening || 0;
+    for (const t of live(state)) for (const [id, d] of txEffects(t)) if (id in b) b[id] += d;
+    return b;
+  }
+  function totals(state) {
+    const b = balances(state);
+    let total = 0, available = 0; const byKind = { bank: 0, cash: 0, pocket: 0 };
+    for (const a of act(state.accounts)) {
+      const v = b[a.id]; total += v; if (!a.locked) available += v;
+      byKind[a.kind] = (byKind[a.kind] || 0) + v;
+    }
+    return { total, available, byKind, byAccount: b };
+  }
+  const accName = (s, id) => (act(s.accounts).concat(s.accounts || []).find(a => a.id === id) || {}).name || id;
+  function catName(s, t) {
+    if (t.type === 'debt') return ((s.debts || []).find(d => d.id === t.debtId) || {}).name || 'Deuda';
+    if (t.type === 'income') return t.cat || 'Ingreso';
+    if (t.type === 'transfer') return 'Transferencia';
+    if (t.type === 'adjust') return 'Ajuste de cuadre';
+    return ((s.categories || []).find(c => c.id === t.cat) || {}).name || t.cat || '—';
+  }
+
+  // ---------- deudas ----------
+  function payoffMonths(balance, pay, rate) {
+    if (balance <= 0) return 0;
+    if (!pay || pay <= 0) return Infinity;
+    if (!rate) return Math.ceil(balance / pay - 1e-9);
+    const r = Math.pow(1 + rate / 100, 1 / 12) - 1;
+    if (pay <= r * balance) return Infinity;
+    return Math.ceil(-Math.log(1 - r * balance / pay) / Math.log(1 + r));
+  }
+  function debtInfo(state, d) {
+    const pays = live(state).filter(t => t.type === 'debt' && t.debtId === d.id);
+    const principal = sum(pays, t => t.amount - (t.interest || 0));
+    const interestPaid = sum(pays, t => t.interest || 0);
+    const balance = Math.max(0, (d.startBalance || 0) - principal);
+    const original = Math.max(d.original || 0, d.startBalance || 0);
+    const progress = original > 0 ? Math.min(1, 1 - balance / original) : null;
+    const plan = d.plan || d.cuota || d.min || 0;
+    const cuotasLeft = d.kind === 'cuotas' && d.cuota > 0 ? Math.ceil(balance / d.cuota - 1e-9) : null;
+    const months = payoffMonths(balance, plan, d.rate);
+    return { d, balance, original, progress, plan, cuotasLeft, months, principal, interestPaid, paid: pays.length };
+  }
+  function avalanche(state) {
+    return act(state.debts).filter(d => d.active !== false).map(d => debtInfo(state, d)).filter(i => i.balance > 0)
+      .sort((a, b) => ((b.d.rate ?? -1) - (a.d.rate ?? -1)) || (a.balance - b.balance));
+  }
+  function debtOverall(state) {
+    const infos = act(state.debts).map(d => debtInfo(state, d)).filter(i => i.original > 0);
+    const balance = sum(infos, i => i.balance), original = sum(infos, i => i.original);
+    return { balance, original, progress: original > 0 ? 1 - balance / original : null, count: infos.length };
+  }
+
+  // ---------- obligaciones, ciclo, presupuesto ----------
+  function obligations(state, today) {
+    const cy = cycleOf(state, today);
+    const txs = live(state).filter(t => t.date >= cy.start && t.date <= cy.end);
+    return act(state.recurring).filter(r => r.active !== false).map(r => {
+      const due = dueInCycle(r.day, cy); if (!due) return null;
+      const paidTx = txs.find(t => t.recId === r.id);
+      if (!paidTx && state.setupDate && due < state.setupDate) return null; // vencía antes de usar la app
+      const daysTo = diffDays(today, due);
+      const status = paidTx ? 'paid' : daysTo < 0 ? 'overdue' : daysTo <= 3 ? 'soon' : 'pending';
+      return { rec: r, due, paidTx, daysTo, status, amount: paidTx ? paidTx.amount : r.amount };
+    }).filter(Boolean).sort((a, b) => a.due.localeCompare(b.due));
+  }
+  // Promedio por categoría variable: ciclos COMPLETOS posteriores al arranque (hasta 3).
+  function catAverages(state, today) {
+    const cur = cycleOf(state, today);
+    let end = addDays(cur.start, -1); const cycles = [];
+    for (let i = 0; i < 3; i++) { const cy = cycleOf(state, end); cycles.push(cy); end = addDays(cy.start, -1); }
+    const sums = {}; let n = 0;
+    for (const cy of cycles) {
+      if (state.setupDate && cy.start <= state.setupDate) continue; // ciclo parcial o previo a la app
+      const tx = live(state).filter(t => t.type === 'expense' && t.date >= cy.start && t.date <= cy.end);
+      if (!tx.length) continue; n++;
+      for (const t of tx) { const k = t.group + '|' + t.cat; sums[k] = (sums[k] || 0) + t.amount; }
+    }
+    const out = {}; if (n) for (const k of Object.keys(sums)) out[k] = Math.round(sums[k] / n);
+    return out;
+  }
+  function cycleSummary(state, today, cycleOverride) {
+    const cy = cycleOverride || cycleOf(state, today);
+    const txs = live(state).filter(t => t.date >= cy.start && t.date <= cy.end);
+    const income = sum(txs.filter(t => t.type === 'income'), t => t.amount);
+    const spentBy = {}; let spent = 0;
+    for (const t of txs) {
+      if (t.type === 'expense') { const k = t.group + '|' + t.cat; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
+      else if (t.type === 'debt') { const k = 'debt|' + t.debtId; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
+    }
+    const rows = []; const seen = new Set(); const avgs = catAverages(state, today);
+    for (const c of act(state.categories)) {
+      const key = c.group + '|' + c.id; seen.add(key);
+      const auto = !!c.variable && c.useAvg !== false && avgs[key] > 0;
+      rows.push({ key, group: c.group, name: c.name, budget: auto ? avgs[key] : (c.budget || 0), auto, avg: avgs[key] || 0, spent: spentBy[key] || 0, variable: !!c.variable });
+    }
+    for (const d of act(state.debts)) {
+      const key = 'debt|' + d.id; seen.add(key);
+      const info = debtInfo(state, d);
+      if (d.active === false && !spentBy[key]) continue;
+      if (info.balance <= 0 && !spentBy[key]) continue;
+      rows.push({ key, group: 'debt', name: d.name, budget: info.plan, spent: spentBy[key] || 0 });
+    }
+    for (const k of Object.keys(spentBy)) if (!seen.has(k)) rows.push({ key: k, group: k.split('|')[0], name: '(categoría eliminada)', budget: 0, spent: spentBy[k] });
+    rows.forEach(r => { r.pct = r.budget > 0 ? r.spent / r.budget : null; });
+    const byGroup = {};
+    for (const g of GROUP_ORDER) {
+      const rs = rows.filter(r => r.group === g);
+      const budget = sum(rs, r => r.budget), sp = sum(rs, r => r.spent);
+      byGroup[g] = { budget, spent: sp, pct: budget > 0 ? sp / budget : null };
+    }
+    const budget = sum(rows, r => r.budget);
+    return { cycle: cy, income, spent, rows, byGroup, budget, pct: budget > 0 ? spent / budget : null, txs };
+  }
+
+  // ---------- proyección y alertas ----------
+  function projection(state, today) {
+    const sm = cycleSummary(state, today), cy = sm.cycle;
+    const obs = obligations(state, today);
+    const pendingTotal = sum(obs.filter(o => o.status !== 'paid'), o => o.amount);
+    const income = sm.income > 0 ? sm.income : (state.settings.expectedIncome || 0);
+    const elapsed = diffDays(cy.start, today) + 1;
+    const daysLeft = Math.max(0, diffDays(today, cy.end));
+    const varSpent = sum(sm.txs.filter(t => t.type === 'expense' && !t.recId), t => t.amount);
+    const varBudget = sum(sm.rows.filter(r => r.variable), r => r.budget || 0);
+    const daily = elapsed >= 5 ? varSpent / elapsed : varBudget / cy.days;
+    const projectedSpend = sm.spent + pendingTotal + daily * daysLeft;
+    const projectedSavings = income - projectedSpend;
+    return { income, incomeReceived: sm.income, spent: sm.spent, pendingTotal, daily, daysLeft, projectedSpend, projectedSavings, goal: state.settings.savingsGoal || 0, elapsed };
+  }
+  function alerts(state, today) {
+    const out = []; const L = { danger: 0, warn: 1, info: 2 };
+    const bals = balances(state);
+    for (const a of act(state.accounts)) if (bals[a.id] < 0) out.push({ key: 'neg:' + a.id, level: 'danger', msg: `${a.name} está en negativo (${money(bals[a.id])}). Revisa el cuadre o un gasto mal registrado.` });
+    const obs = obligations(state, today);
+    for (const o of obs) {
+      if (o.status === 'overdue') out.push({ key: 'due:' + o.rec.id, level: 'danger', msg: `Vencido: ${o.rec.name} ${money(o.amount)} (vencía el ${fdate(o.due)}).` });
+      else if (o.status === 'soon') out.push({ key: 'due:' + o.rec.id, level: 'warn', msg: `${o.rec.name} ${money(o.amount)} vence ${o.daysTo === 0 ? 'hoy' : o.daysTo === 1 ? 'mañana' : 'en ' + o.daysTo + ' días'}.` });
+    }
+    const need = {};
+    for (const o of obs) if (o.status !== 'paid') { const n = need[o.rec.account] || (need[o.rec.account] = { sum: 0, near: false }); n.sum += o.amount; if (o.daysTo <= 5) n.near = true; }
+    for (const id of Object.keys(need)) {
+      if (bals[id] != null && bals[id] < need[id].sum) out.push({ key: 'fund:' + id, level: need[id].near ? 'danger' : 'warn', msg: `${accName(state, id)} tiene ${money(bals[id])} y faltan ${money(need[id].sum - bals[id])} para cubrir los pagos pendientes del ciclo (${money(need[id].sum)}).` });
+    }
+    const sm = cycleSummary(state, today);
+    for (const r of sm.rows) {
+      if (!(r.budget > 0)) continue;
+      const ref = r.auto ? 'tu promedio' : 'el presupuesto';
+      if (r.spent > r.budget * (r.auto ? 1.2 : 1)) out.push({ key: 'over:' + r.key, level: 'danger', msg: `${r.name}: ${money(r.spent)} vs ${ref} de ${money(r.budget)} (${pctStr(r.pct)}) — ${r.auto ? 'más de 20% por encima' : 'presupuesto superado'}.` });
+      else if (r.pct >= (r.auto ? 1 : 0.85) && r.group !== 'debt') out.push({ key: 'over:' + r.key, level: 'warn', msg: `${r.name} va en ${pctStr(r.pct)} de ${ref} (${money(r.spent)} de ${money(r.budget)}).` });
+    }
+    const pr = projection(state, today);
+    if (state.setupDone && pr.income > 0 && pr.projectedSavings < pr.goal) out.push({ key: 'savings', level: 'danger', msg: `Ahorro proyectado del ciclo ${money(pr.projectedSavings)} < meta ${money(pr.goal)}. Estás ${money(pr.goal - pr.projectedSavings)} por debajo.` });
+    if (state.setupDone) {
+      const last = (state.cuadres || []).filter(c => !c.deleted).map(c => c.date).sort().pop() || state.setupDate;
+      if (last && diffDays(last, today) > 7) out.push({ key: 'cuadre', level: 'info', act: 'cuadre', msg: `Hace ${diffDays(last, today)} días no cuadras saldos reales. Haz el cuadre en Más → Cuadre.` });
+    }
+    if (state.setupDone) {
+      const ds = act(state.debts).filter(d => d.active !== false && (d.startBalance || 0) > 0);
+      const old = ds.map(d => d.balAt || state.setupDate).filter(Boolean).sort()[0];
+      if (old && diffDays(old, today) > 30) out.push({ key: 'debtsync', level: 'info', act: 'debtsUpdate', msg: `Hace más de 30 días no actualizas los saldos reales de tus deudas. Tócame para actualizarlos.` });
+    }
+    return out.sort((a, b) => L[a.level] - L[b.level]);
+  }
+  function impactOf(state, tx, today) {
+    const before = alerts(state, today), pb = projection(state, today);
+    const next = Object.assign({}, state, { tx: (state.tx || []).concat([tx]) });
+    const after = alerts(next, today), pa = projection(next, today);
+    const rank = { danger: 0, warn: 1, info: 2 };
+    const old = new Map(before.map(a => [a.key, a.level]));
+    const fresh = after.filter(a => a.level !== 'info' && (!old.has(a.key) || rank[a.level] < rank[old.get(a.key)]));
+    return { alerts: fresh, savingsBefore: pb.projectedSavings, savingsAfter: pa.projectedSavings, goal: pa.goal, incomeKnown: pa.income > 0 };
+  }
+  function suggestion(state, today) {
+    const al = alerts(state, today).filter(a => a.level === 'danger');
+    if (al.length) return '⚠ Prioridad: ' + al[0].msg;
+    const pr = projection(state, today);
+    const av = avalanche(state)[0];
+    const surplus = pr.projectedSavings - pr.goal;
+    if (surplus >= 50000 && av && pr.incomeReceived > 0) {
+      return `Excedente proyectado del ciclo: ${money(surplus)} sobre tu meta. Método Avalancha: abónalo a ${av.d.name}${av.d.rate != null ? ` (tasa ${av.d.rate}% EA)` : ''}, la deuda de mayor prioridad.`;
+    }
+    const since = addDays(today, -6);
+    const small = live(state).filter(t => t.type === 'expense' && !t.recId && t.date >= since && t.amount <= 30000);
+    if (small.length >= 3) {
+      const tot = sum(small, t => t.amount);
+      const by = {}; small.forEach(t => { const n = catName(state, t); by[n] = (by[n] || 0) + t.amount; });
+      const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+      return `Gasto hormiga de 7 días: ${money(tot)} en ${small.length} compras (mayor: ${top[0]} ${money(top[1])}). Un tope de ${money(Math.round(tot / 7 * 0.8 / 1000) * 1000)}/día lo reduciría 20%.`;
+    }
+    if (!live(state).some(t => t.date === today)) return 'Aún no registras movimientos hoy. Un minuto ahora evita descuadres después.';
+    return 'Todo dentro de lo planeado. Mantén el registro al día y revisa el cuadre cada semana.';
+  }
+
+  // ---------- arranque, bolsillos y deudas ----------
+  // data: { balances: {idCuenta: saldo}, pockets: [{name, amount}], debts: [{name, balance, plan, rate}], name }
+  function applySetup(state, data, today) {
+    const now = Date.now();
+    for (const a of state.accounts) if (a.id in (data.balances || {})) { a.opening = data.balances[a.id] || 0; a.updated = now; }
+    (data.pockets || []).forEach(p => state.accounts.push({ id: 'a_' + uid(), name: p.name, kind: 'pocket', icon: '👝', parent: 'bank', locked: true, opening: p.amount || 0, goal: 0, updated: now }));
+    (data.debts || []).forEach(d => state.debts.push({ id: 'd_' + uid(), name: d.name, kind: 'saldo', startBalance: d.balance || 0, original: d.balance || 0, plan: d.plan || 0, min: 0, rate: d.rate == null ? null : d.rate, active: true, balAt: today, updated: now }));
+    if (data.name) state.settings = Object.assign({}, state.settings, { name: data.name, updated: now });
+    state.setupDone = true; state.setupDate = today;
+    return state;
+  }
+  // Por qué no se puede quitar una cuenta o bolsillo ('' = se puede). El historial conserva su nombre.
+  function closeAccountBlocker(state, id) {
+    if (act(state.accounts).length <= 1) return 'Debe quedar al menos una cuenta';
+    const bal = balances(state)[id];
+    if (bal) return `Todavía tiene ${money(bal)}: pásalo a otra cuenta antes de quitarlo`;
+    const uses = r => !r.deleted && (r.account === id || r.to === id);
+    if ((state.recurring || []).some(r => r.active !== false && uses(r))) return 'Hay pagos fijos que salen de aquí: cámbialos primero';
+    if ((state.favorites || []).some(uses)) return 'Hay favoritos que usan esta cuenta: cámbialos primero';
+    return '';
+  }
+  // Crea o actualiza el pago fijo mensual de una deuda.
+  function setDebtPayment(state, debt, day, account) {
+    const amount = debt.kind === 'cuotas' ? debt.cuota : (debt.plan || debt.min);
+    const r = (state.recurring || []).find(x => !x.deleted && x.debtId === debt.id);
+    if (!(day >= 1 && day <= 31) || !(amount > 0)) return r || null;
+    const next = { id: r ? r.id : 'r_' + debt.id, name: debt.name, amount, day: Math.round(day), account, debtId: debt.id, active: true, updated: Date.now() };
+    if (r) Object.assign(r, next); else state.recurring.push(next);
+    return r || next;
+  }
+
+  // ---------- registro rápido ----------
+  // Categorías de gasto: primero las más usadas en los últimos 60 días; en empate, las variables (gasto diario).
+  function quickCats(state, today) {
+    const since = addDays(today, -59), uses = {};
+    for (const t of live(state)) if (t.type === 'expense' && t.date >= since) uses[t.cat] = (uses[t.cat] || 0) + 1;
+    return act(state.categories).filter(c => c.group !== 'debt')
+      .map((c, i) => ({ c, i })).sort((a, b) => ((uses[b.c.id] || 0) - (uses[a.c.id] || 0)) || (!!b.c.variable - !!a.c.variable) || (a.i - b.i)).map(x => x.c);
+  }
+
+  // ---------- historial y ritmo de gasto ----------
+  const isSpend = t => t.type === 'expense' || t.type === 'debt';
+  // Ciclos desde el primero con datos hasta el actual (máximo `max`), en orden cronológico.
+  function history(state, today, max = 12) {
+    const all = live(state);
+    const first = all.map(t => t.date).concat(state.setupDate || []).sort()[0] || today;
+    const out = []; let cy = cycleOf(state, today);
+    while (out.length < max) {
+      const tx = all.filter(t => t.date >= cy.start && t.date <= cy.end);
+      const income = sum(tx.filter(t => t.type === 'income'), t => t.amount);
+      const spent = sum(tx.filter(isSpend), t => t.amount);
+      const cats = {};
+      tx.filter(isSpend).forEach(t => { const n = catName(state, t); cats[n] = (cats[n] || 0) + t.amount; });
+      out.unshift({ start: cy.start, end: cy.end, income, spent, net: income - spent,
+        current: !out.length, partial: !!(state.setupDate && state.setupDate > cy.start && state.setupDate <= cy.end),
+        byCat: Object.keys(cats).map(name => ({ name, amount: cats[name] })).sort((a, b) => b.amount - a.amount) });
+      const end = addDays(cy.start, -1);
+      if (end < first) break;
+      cy = cycleOf(state, end);
+    }
+    return out;
+  }
+  // Gasto acumulado por día del ciclo: actual (hasta hoy) y anterior (completo, o null si no hay datos).
+  function pace(state, today) {
+    const cur = cycleOf(state, today), prev = cycleOf(state, addDays(cur.start, -1));
+    const acc = (cy, days) => {
+      const per = new Array(days).fill(0);
+      live(state).filter(t => isSpend(t) && t.date >= cy.start && t.date <= cy.end)
+        .forEach(t => { per[Math.min(days - 1, diffDays(cy.start, t.date))] += t.amount; });
+      let total = 0; return per.map(v => (total += v));
+    };
+    const previous = acc(prev, prev.days);
+    return { cycle: cur, current: acc(cur, diffDays(cur.start, today) + 1), previous: previous[previous.length - 1] ? previous : null };
+  }
+
+  // ---------- respaldo ----------
+  // Devuelve null si no hace falta avisar; si no, { days } (null = nunca se ha respaldado).
+  function backupDue(state, lastMs, nowMs) {
+    const n = live(state).length;
+    if (!state.setupDone || !n) return null;
+    if (!lastMs) return n >= 3 ? { days: null } : null;
+    const days = Math.floor((nowMs - lastMs) / 86400000);
+    return days >= 7 ? { days } : null;
+  }
+
+  // ---------- recordatorios (.ics para el Calendario del iPhone) ----------
+  function exportICS(state, today) {
+    const esc = v => String(v).replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\n/g, '\\n');
+    const compact = d => d.replace(/-/g, '');
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mi Caja//Pagos fijos//ES', 'CALSCALE:GREGORIAN'];
+    for (const r of act(state.recurring).filter(r => r.active !== false)) {
+      const p = parse(today);
+      let first = mkDate(p.y, p.m, r.day); if (first < today) first = mkDate(p.y, p.m + 1, r.day);
+      // Días 29-31: en los meses cortos avisa el último día.
+      const rule = r.day > 28 ? 'FREQ=MONTHLY;BYMONTHDAY=' + Array.from({ length: r.day - 27 }, (_, i) => 28 + i).join(',') + ';BYSETPOS=-1' : 'FREQ=MONTHLY;BYMONTHDAY=' + r.day;
+      const title = esc(`Pagar ${r.name} ${money(r.amount)}`);
+      L.push('BEGIN:VEVENT', `UID:micaja-${r.id}@micaja`, `DTSTAMP:${compact(today)}T000000Z`, `DTSTART;VALUE=DATE:${compact(first)}`,
+        'RRULE:' + rule, 'SUMMARY:' + title, 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + title, 'TRIGGER:-PT15H', 'END:VALARM', 'END:VEVENT');
+    }
+    L.push('END:VCALENDAR');
+    return L.join('\r\n') + '\r\n';
+  }
+
+  // ---------- importar extracto del banco ----------
+  const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\d+/g, ' ').replace(/[^a-z]+/g, ' ').trim();
+  function parseDelimited(text) {
+    text = String(text).replace(/^﻿/, '');
+    const sample = text.split(/\r?\n/).slice(0, 15).join('\n');
+    const sep = [';', '\t', ','].map(d => [d, sample.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+      else if (c === '"' && !cell.trim()) { q = true; cell = ''; }
+      else if (c === sep) { row.push(cell.trim()); cell = ''; }
+      else if (c === '\n') { row.push(cell.trim()); rows.push(row); row = []; cell = ''; }
+      else if (c !== '\r') cell += c;
+    }
+    row.push(cell.trim()); rows.push(row);
+    return rows.filter(r => r.some(x => x !== ''));
+  }
+  // Pesos enteros. Acepta "1.234.567", "1,234,567.50", "-45.000", "(45.000)", "$ 45.000-".
+  function parseAmount(s) {
+    let v = String(s == null ? '' : s).replace(/cop|\$|\s/gi, '');
+    if (!v) return null;
+    const neg = /^\(.*\)$/.test(v) || v.startsWith('-') || v.endsWith('-');
+    v = v.replace(/[()+-]/g, '');
+    if (!/^\d[\d.,]*$|^[.,]\d+$/.test(v)) return null;
+    const lastDot = v.lastIndexOf('.'), lastComma = v.lastIndexOf(',');
+    let dec = null;
+    if (lastDot >= 0 && lastComma >= 0) dec = lastDot > lastComma ? '.' : ',';
+    else { const m = v.match(/^\d*([.,])\d{1,2}$/); if (m) dec = m[1]; }
+    if (dec) { const i = v.lastIndexOf(dec); v = v.slice(0, i).replace(/[.,]/g, '') + '.' + v.slice(i + 1); }
+    else v = v.replace(/[.,]/g, '');
+    const n = Math.round(Number(v));
+    return isFinite(n) ? (neg ? -n : n) : null;
+  }
+  const MESES = { ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6, jul: 7, ago: 8, aug: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, dec: 12 };
+  // order: 'dmy' (Colombia) o 'mdy' para fechas como 03/04/2026.
+  function parseDate(s, order = 'dmy') {
+    const v = String(s == null ? '' : s).trim().toLowerCase();
+    let m, y, mo, d;
+    if ((m = v.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D|$)/)) || (m = v.match(/^(20\d{2})(\d{2})(\d{2})$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = v.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\D|$)/))) { d = +m[order === 'mdy' ? 2 : 1]; mo = +m[order === 'mdy' ? 1 : 2]; y = +m[3]; }
+    else if ((m = v.match(/^(\d{1,2})[\s/-]+([a-z]{3})[a-z]*\.?[\s/-]+(\d{2}|\d{4})$/))) { d = +m[1]; mo = MESES[m[2]]; y = +m[3]; }
+    else return null;
+    if (y < 100) y += 2000;
+    if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= dim(y, mo) && y > 2000 && y < 2100)) return null;
+    return y + '-' + pad(mo) + '-' + pad(d);
+  }
+  // Adivina fila de títulos y columnas. El usuario puede corregirlo antes de importar.
+  function guessMapping(rows) {
+    const order = rows.some(r => r.some(c => { const m = String(c).match(/^(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}/); return m && +m[2] > 12; })) ? 'mdy' : 'dmy';
+    const isData = r => r.some(c => parseDate(c, order)) && r.some(c => !parseDate(c, order) && parseAmount(c) != null);
+    const start = rows.findIndex(isData);
+    const header = start > 0 ? start - 1 : -1;
+    const data = rows.filter(isData);
+    const width = Math.max(0, ...data.map(r => r.length));
+    const names = Array.from({ length: width }, (_, i) => header >= 0 ? norm(rows[header][i]) : '');
+    const score = f => Array.from({ length: width }, (_, i) => data.filter(r => f(r[i] || '')).length);
+    const dates = score(c => parseDate(c, order)), nums = score(c => parseAmount(c) != null && !parseDate(c, order));
+    const text = Array.from({ length: width }, (_, i) => sum(data, r => norm(r[i]).length));
+    const named = re => names.findIndex(n => re.test(n));
+    const best = (arr, skip = []) => arr.reduce((b, v, i) => !skip.includes(i) && v > 0 && (b < 0 || v > arr[b]) ? i : b, -1);
+    const date = named(/fecha|date/) >= 0 ? named(/fecha|date/) : best(dates);
+    let desc = named(/descrip|detalle|concepto|transaccion/); if (desc < 0) desc = best(text, [date]);
+    const debit = named(/debito|cargo|egreso|salida/), credit = named(/credito|abono|ingreso|entrada/);
+    let amount = named(/valor|monto|importe|amount/);
+    if (amount < 0 && debit < 0 && credit < 0) amount = best(nums.map((v, i) => /saldo|balance/.test(names[i]) ? 0 : v), [date, desc]);
+    return { header, date, desc, amount, debit: amount < 0 ? debit : -1, credit: amount < 0 ? credit : -1, order, invert: false };
+  }
+  const KEYWORDS = [
+    ['gasolina', /\b(terpel|primax|texaco|biomax|petrobras|gasolina|estacion de servicio)\b/],
+    ['mercado', /\b(exito|olimpica|jumbo|ara|isimo|mercado|supermercado|surtimax|metro|makro|d uno)\b/],
+    ['transporte', /\b(uber|didi|cabify|indrive|taxi|peaje|parqueadero)\b/],
+    ['salud', /\b(drogueria|farmacia|cruz verde|farmatodo|eps|odontolog\w*)\b/],
+    ['celular', /\b(tigo|claro|movistar)\b/],
+    ['gym', /\b(gym|gimnasio|smartfit|smart fit|bodytech)\b/]
+  ];
+  // Categoría sugerida para una descripción: primero lo que ya clasificaste igual, luego palabras conocidas.
+  function categorize(state, desc) {
+    const key = norm(desc);
+    if (key) {
+      const prev = live(state).filter(t => t.type === 'expense' && norm(t.note) === key).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+      if (prev) return { group: prev.group, cat: prev.cat };
+    }
+    const cats = act(state.categories);
+    for (const [id, re] of KEYWORDS) { const c = cats.find(x => x.id === id); if (c && re.test(key)) return { group: c.group, cat: c.id }; }
+    return { group: 'life', cat: 'otros' };
+  }
+  const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+  // Movimientos candidatos a partir del extracto, marcando los que no conviene importar.
+  function importCandidates(state, rows, map, account, today) {
+    const used = new Set(), seen = {}, out = [];
+    const ids = new Set((state.tx || []).map(t => t.id));
+    const mine = live(state).map(t => ({ t, delta: sum(txEffects(t).filter(e => e[0] === account), e => e[1]) })).filter(x => x.delta);
+    const cuadre = (state.cuadres || []).filter(c => !c.deleted && c.account === account).map(c => c.date).sort().pop();
+    for (const r of rows.slice(map.header + 1)) {
+      const date = parseDate(r[map.date], map.order);
+      if (!date) continue;
+      let value = map.amount >= 0 ? parseAmount(r[map.amount])
+        : Math.abs(parseAmount(r[map.credit]) || 0) - Math.abs(parseAmount(r[map.debit]) || 0);
+      if (!value) continue;
+      if (map.invert) value = -value;
+      const desc = String(r[map.desc] || '').replace(/\s+/g, ' ').slice(0, 80);
+      const base = [account, date, value, desc].join('|'); seen[base] = (seen[base] || 0) + 1;
+      out.push({ id: 'imp_' + hash(base + '|' + seen[base]), date, value, amount: Math.abs(value), desc, account });
+    }
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    // Repetidos: mismo valor en la misma cuenta, con hasta 2 días de diferencia (primero los de fecha exacta).
+    const dup = new Set();
+    for (const gap of [0, 1, 2]) for (const c of out) {
+      if (dup.has(c)) continue;
+      const hit = mine.find(x => !used.has(x.t) && x.delta === c.value && Math.abs(diffDays(x.t.date, c.date)) <= gap);
+      if (hit) { used.add(hit.t); dup.add(c); }
+    }
+    const paid = new Set(live(state).filter(t => t.recId).map(t => t.recId + '|' + cycleOf(state, t.date).start));
+    for (const c of out) {
+      c.reason = ids.has(c.id) || dup.has(c) ? 'ya registrado'
+        : c.date > today ? 'fecha futura'
+        : state.setupDate && c.date <= state.setupDate ? 'ya incluido en tu saldo inicial'
+        : cuadre && c.date < cuadre ? 'anterior a tu último cuadre' : '';
+      c.include = !c.reason;
+      const n = norm(c.desc);
+      if (c.value > 0) { c.what = 'i|' + (/\b(nomina|salario)\b/.test(n) ? 'Salario' : 'Otro ingreso'); continue; }
+      const cy = cycleOf(state, c.date);
+      const rec = act(state.recurring).find(x => x.active !== false && x.account === account && x.amount === c.amount && !paid.has(x.id + '|' + cy.start)
+        && dueInCycle(x.day, cy) && Math.abs(diffDays(dueInCycle(x.day, cy), c.date)) <= 5);
+      if (rec) { paid.add(rec.id + '|' + cy.start); c.what = 'r|' + rec.id; }
+      else if (account !== 'cash' && /\bretiro\b|\bcajero\b/.test(n)) c.what = 't|cash';
+      else { const k = categorize(state, c.desc); c.what = 'e|' + k.group + '|' + k.cat; }
+    }
+    return out;
+  }
+  // `what`: e|grupo|categoría · i|fuente · r|fijo · d|deuda · t|cuenta destino
+  function importTx(state, c) {
+    const [kind, a, b] = c.what.split('|');
+    const t = { id: c.id, date: c.date, amount: c.amount, account: c.account, note: c.desc, source: 'csv', updated: Date.now() };
+    if (kind === 'i') return Object.assign(t, { type: 'income', cat: a });
+    if (kind === 't') return Object.assign(t, { type: 'transfer', to: a });
+    if (kind === 'd') return Object.assign(t, { type: 'debt', debtId: a, interest: 0, group: 'debt' });
+    if (kind === 'r') {
+      const r = act(state.recurring).find(x => x.id === a);
+      return Object.assign(t, r.debtId ? { type: 'debt', debtId: r.debtId, interest: 0, group: 'debt', recId: r.id } : { type: 'expense', group: r.group, cat: r.cat, recId: r.id });
+    }
+    return Object.assign(t, { type: 'expense', group: a, cat: b });
+  }
+
+  // ---------- fusión (sync) ----------
+  const COLS = ['accounts', 'categories', 'recurring', 'debts', 'favorites', 'tx', 'cuadres'];
+  function mergeStates(a, b) {
+    const out = JSON.parse(JSON.stringify(a));
+    for (const col of COLS) {
+      const m = new Map((a[col] || []).map(r => [r.id, r]));
+      for (const r of (b[col] || [])) { const e = m.get(r.id); if (!e || (r.updated || 0) > (e.updated || 0)) m.set(r.id, r); }
+      out[col] = [...m.values()];
+    }
+    if (((b.settings || {}).updated || 0) > ((a.settings || {}).updated || 0)) out.settings = JSON.parse(JSON.stringify(b.settings));
+    out.setupDone = !!(a.setupDone || b.setupDone);
+    out.setupDate = a.setupDate || b.setupDate;
+    out.updated = Math.max(a.updated || 0, b.updated || 0);
+    return out;
+  }
+
+  // ---------- exportación para Claude ----------
+  const mdEsc = s => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\n/g, ' ');
+  const mdTable = (h, rows) => '| ' + h.join(' | ') + ' |\n|' + h.map(() => '---').join('|') + '|\n' + rows.map(r => '| ' + r.map(mdEsc).join(' | ') + ' |').join('\n');
+  function exportSummary(state, today) {
+    const tt = totals(state), ov = debtOverall(state), sm = cycleSummary(state, today), pr = projection(state, today);
+    const cy = sm.cycle, L = [];
+    L.push('# Resumen financiero — Mi Caja', `Generado: ${today} · Ciclo ${cy.start} → ${cy.end} (día ${pr.elapsed} de ${cy.days})`, '');
+    L.push('## Estado (formato del proyecto)');
+    L.push(`- **Saldo Actual Total:** ${money(tt.total)} (disponible sin bolsillos bloqueados: ${money(tt.available)})`);
+    L.push(`- **% progreso pago de deudas:** ${pctStr(ov.progress, 1)} (saldo ${money(ov.balance)} de ${money(ov.original)} originales/registrados)`);
+    L.push(`- **Sugerencia del día:** ${suggestion(state, today)}`, '');
+    L.push('## Saldos por cuenta');
+    L.push(mdTable(['Cuenta', 'Tipo', 'Saldo calculado'], act(state.accounts).map(a => [a.name, a.kind + (a.locked ? ' (bloqueado)' : ''), money(tt.byAccount[a.id])])), '');
+    L.push('## Ciclo actual — presupuesto vs ejecución');
+    L.push(`Ingresos recibidos: ${money(sm.income)} · Ingreso esperado: ${state.settings.expectedIncome ? money(state.settings.expectedIncome) : 'sin definir'} · Gastado (incl. deudas): ${money(sm.spent)} · Meta de ahorro: ${money(pr.goal)} · Ahorro proyectado: ${pr.income > 0 ? money(pr.projectedSavings) : 'sin ingreso registrado'}`, '');
+    L.push(mdTable(['Grupo', 'Categoría', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.flatMap(g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0)).map(r => [GROUPS[g], r.name, money(r.budget), money(r.spent), pctStr(r.pct)]))), '');
+    L.push(mdTable(['Grupo', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].budget), money(sm.byGroup[g].spent), pctStr(sm.byGroup[g].pct)])), '');
+    L.push('## Obligaciones del ciclo');
+    L.push(mdTable(['Concepto', 'Vence', 'Monto', 'Estado'], obligations(state, today).map(o => [o.rec.name, o.due, money(o.amount), { paid: 'pagado', overdue: 'VENCIDO', soon: 'próximo', pending: 'pendiente' }[o.status]])), '');
+    L.push('## Deudas (orden Avalancha)');
+    L.push(mdTable(['#', 'Deuda', 'Tasa EA', 'Saldo', 'Cuota/plan', 'Progreso', 'Meses est.'], avalanche(state).map((i, n) => [n + 1, i.d.name + (i.d.shared ? ' (compartida)' : ''), i.d.rate == null ? 'sin dato' : i.d.rate + '%', money(i.balance), money(i.plan), pctStr(i.progress, 1), isFinite(i.months) ? i.months : '∞'])), '');
+    const al = alerts(state, today);
+    L.push('## Alertas'); L.push(al.length ? al.map(a => `- [${a.level}] ${a.msg}`).join('\n') : '- Sin alertas', '');
+    L.push('## Movimientos del ciclo');
+    const rows = sm.txs.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.updated || 0) - (b.updated || 0)).map(t => [t.date, TYPE_LABEL[t.type], t.type === 'transfer' ? accName(state, t.account) + ' → ' + accName(state, t.to) : accName(state, t.account), t.type === 'expense' ? GROUPS[t.group] + ' / ' + catName(state, t) : catName(state, t), money(t.amount), t.note || '', t.receipt ? 'sí' : '']);
+    L.push(mdTable(['Fecha', 'Tipo', 'Cuenta', 'Grupo / categoría', 'Monto', 'Nota', 'Comprobante'], rows), '');
+    const prev = cycleOf(state, addDays(cy.start, -1)), ps = cycleSummary(state, today, prev);
+    L.push(`## Ciclo anterior (${prev.start} → ${prev.end})`, `Ingresos ${money(ps.income)} · Gastado ${money(ps.spent)} · Neto ${money(ps.income - ps.spent)}`);
+    L.push(mdTable(['Grupo', 'Gastado'], GROUP_ORDER.map(g => [GROUPS[g], money(ps.byGroup[g].spent)])), '');
+    const cu = (state.cuadres || []).filter(c => !c.deleted).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+    if (cu.length) { L.push('## Últimos cuadres'); L.push(mdTable(['Fecha', 'Cuenta', 'Calculado', 'Real', 'Diferencia'], cu.map(c => [c.date, accName(state, c.account), money(c.computed), money(c.real), money(c.diff)])), ''); }
+    L.push('---', 'Notas: ' + (state.settings.payday ? 'ciclo salarial desde el día ' + state.settings.payday : 'cada ciclo arranca el día en que se registra el salario') + '. Los movimientos completos (JSON) están en finanzas.json.');
+    return L.join('\n');
+  }
+  const csvOut = (rows, sep) => { const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; return rows.map(r => r.map(q).join(sep)).join('\n'); };
+  function exportCSV(state, opts) {
+    opts = opts || {}; const sep = opts.sep || ',';
+    const head = ['fecha', 'tipo', 'cuenta', 'destino', 'grupo', 'categoria', 'monto', 'intereses', 'nota', 'comprobante'];
+    const rows = live(state).filter(t => (!opts.from || t.date >= opts.from) && (!opts.to || t.date <= opts.to)).sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.type, accName(state, t.account), t.to ? accName(state, t.to) : '', t.group ? GROUPS[t.group] : '', catName(state, t), t.amount, t.interest || '', t.note || '', t.receipt ? 'si' : '']);
+    return csvOut([head].concat(rows), sep);
+  }
+  function exportDebtsCSV(state, sep) {
+    const head = ['deuda', 'tipo', 'tasa_ea_pct', 'saldo_actual', 'monto_original', 'plan_mensual', 'cuotas_restantes', 'progreso_pct', 'meses_estimados', 'compartida', 'activa'];
+    const rows = act(state.debts).map(d => { const i = debtInfo(state, d); return [d.name, d.kind, d.rate == null ? '' : d.rate, Math.round(i.balance), i.original, i.plan, i.cuotasLeft == null ? '' : i.cuotasLeft, i.progress == null ? '' : Math.round(i.progress * 1000) / 10, isFinite(i.months) ? i.months : '', d.shared ? 'si' : '', d.active === false ? 'no' : 'si']; });
+    return csvOut([head].concat(rows), sep || ',');
+  }
+  function exportFixedCSV(state, sep) {
+    const head = ['nombre', 'monto', 'dia_vencimiento', 'cuenta', 'tipo', 'categoria', 'activo'];
+    const rows = act(state.recurring).map(r => [r.name, r.amount, r.day, accName(state, r.account), r.debtId ? 'pago deuda' : 'gasto fijo', r.debtId ? ((state.debts || []).find(d => d.id === r.debtId) || {}).name : ((state.categories || []).find(c => c.id === r.cat) || {}).name, r.active === false ? 'no' : 'si']);
+    return csvOut([head].concat(rows), sep || ',');
+  }
+
+  function touch(r) { r.updated = Date.now(); return r; }
+
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment };
+});

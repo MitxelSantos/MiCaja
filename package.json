@@ -1,0 +1,12 @@
+{
+  "name": "micaja",
+  "private": true,
+  "description": "PWA de finanzas personales. Sin dependencias de npm ni paso de compilación.",
+  "scripts": {
+    "test": "npm run test:logica && npm run test:navegador",
+    "test:logica": "node tests/core.test.js && node tests/build.test.js",
+    "test:navegador": ".venv\\Scripts\\python tests\\smoke.py",
+    "version": "node tools/version.js",
+    "local": ".venv\\Scripts\\python -m http.server 8000"
+  }
+}
