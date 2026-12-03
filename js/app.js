@@ -224,16 +224,18 @@
     if (planTab === 'hist') return viewHistory();
     const t = today(), ob = C.obligations(S, t), av = C.avalanche(S), sm = C.cycleSummary(S, t), cy = sm.cycle;
     const stl = { paid: 'pagado', overdue: 'vencido', soon: 'próximo', pending: 'pendiente' };
-    const obHtml = ob.length ? ob.map(o => `<div class="item wrap"><span class="dot ${o.status}"></span><div class="grow" data-act="editRec" data-id="${o.rec.id}"><div class="t">${esc(o.rec.name)}</div><div class="s">${stl[o.status]} · ${C.fdate(o.due)} · ${esc(C.accName(S, o.rec.account))}</div></div><div class="amt">${M(o.amount)}</div>${o.status === 'paid' ? '<span class="pill ok">✓</span>' : `<button class="btn sm primary" data-act="pay" data-id="${o.rec.id}">Pagar</button>`}</div>`).join('') : '<div class="empty">No hay pagos fijos en este ciclo.<br>Agrégalos con ＋ Fijo.</div>';
+    const obHtml = ob.length ? ob.map(o => `<div class="item wrap"><span class="dot ${o.status}"></span><div class="grow" data-act="editRec" data-id="${o.rec.id}"><div class="t">${esc(o.rec.name)}</div><div class="s">${stl[o.status]} · ${C.fdate(o.due)} · ${esc(C.accName(S, o.rec.account))}</div></div><div class="amt">${M(o.amount)}</div>${o.status === 'paid' ? '<span class="pill ok">✓</span>' : `<button class="btn sm primary" data-act="pay" data-id="${o.rec.id}">Pagar</button>`}</div>`).join('') : '<div class="empty">No hay pagos fijos en este ciclo.<br>Créalos en ＋ → Crear.</div>';
     const off = C.act(S.recurring).filter(r => r.active === false);
+    const later = C.act(S.recurring).filter(r => r.active !== false && !ob.some(o => o.rec.id === r.id));
+    const laterHtml = later.map(r => `<div class="item wrap"><span class="dot pending"></span><div class="grow" data-act="editRec" data-id="${r.id}"><div class="t">${esc(r.name)}</div><div class="s">desde el próximo ciclo · día ${r.day} · ${esc(C.accName(S, r.account))}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('');
     const debtHtml = av.length ? av.map((i, n) => { const end = isFinite(i.months) ? C.monthYear(Date.now() + i.months * 30.44 * 864e5) : '—'; const p = Math.round((i.progress || 0) * 100); return `<div class="card"><div class="row sp" data-act="editDebt" data-id="${i.d.id}"><div class="grow"><div class="t" style="font-weight:700">${n + 1}. ${esc(i.d.name)}</div><div class="muted small">${i.d.rate != null ? 'Tasa ' + i.d.rate + '% EA' : 'Sin tasa registrada'}${i.cuotasLeft != null ? ' · ' + i.cuotasLeft + ' cuotas' : ''} · plan ${M(i.plan)}/mes</div></div><div class="amt">${M(i.balance)}</div></div><div class="prog"><span>${p}% pagado</span><span>libre ≈ ${end}</span></div><div class="bar"><i style="width:${p}%"></i></div><div class="row" style="margin-top:10px"><button class="btn sm" data-act="payDebt" data-id="${i.d.id}">Registrar pago</button><span class="muted small">${n === 0 && av.length > 1 ? '🎯 Prioridad Avalancha' : ''}</span></div></div>`; }).join('') : '<div class="card empty">Sin deudas con saldo.</div>';
     const rowsOf = g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0));
     const bud = C.GROUP_ORDER.map(g => { const gr = sm.byGroup[g], rs = rowsOf(g); if (!rs.length) return ''; return `<div class="card"><div class="row sp"><b>${GICON[g]} ${C.GROUPS[g]}</b><span class="muted small">${M(gr.spent)} / ${M(gr.budget)} · ${C.pctStr(gr.pct)}</span></div>${rs.map(r => { const p = r.pct == null ? 0 : Math.min(100, Math.round(r.pct * 100)); return `<div style="margin-top:10px"><div class="row sp small"><span>${esc(r.name)}</span><span class="muted">${M(r.spent)}${r.budget ? ' / ' + M(r.budget) + (r.auto ? ' (prom.)' : '') + ' · ' + C.pctStr(r.pct) : ''}</span></div>${r.budget ? `<div class="bar ${r.pct > 1 ? 'd' : r.pct >= .85 ? 'w' : ''}" style="margin-top:4px"><i style="width:${p}%"></i></div>` : ''}</div>`; }).join('')}</div>`; }).join('');
     return `<div class="hdr"><div><h1>Plan</h1><div class="muted small">Ciclo ${C.fdate(cy.start)} → ${C.fdate(cy.end)}</div></div></div>
     ${planSeg()}
-    <h3>Obligaciones del ciclo</h3><div class="card">${obHtml}</div>
+    <h3 id="sec-fixed">Obligaciones del ciclo</h3><div class="card">${ob.length || !later.length ? obHtml : ''}${laterHtml}</div>
     <div class="row"><button class="btn sm" data-act="editRec">＋ Fijo</button><button class="btn sm" data-act="reminders">📅 Recordatorios</button>${off.length ? `<button class="btn sm ghost" data-act="inactiveRec">${off.length} pausados</button>` : ''}</div>
-    <h3>Deudas · método Avalancha</h3>${av.some(i => i.d.rate == null) ? '<div class="alert info" data-act="debtsUpdate"><span>ℹ️</span><span>Hay deudas sin tasa y van al final. Toca para completarla y que el orden sea confiable.</span></div>' : ''}${debtHtml}<button class="btn primary block" data-act="editDebt">＋ Agregar deuda</button>${av.length ? '<div class="row" style="margin-top:8px"><button class="btn sm" data-act="debtsUpdate">↻ Actualizar saldos</button></div>' : ''}
+    <h3 id="sec-debts">Deudas · método Avalancha</h3>${av.some(i => i.d.rate == null) ? '<div class="alert info" data-act="debtsUpdate"><span>ℹ️</span><span>Hay deudas sin tasa y van al final. Toca para completarla y que el orden sea confiable.</span></div>' : ''}${debtHtml}<button class="btn primary block" data-act="editDebt">＋ Agregar deuda</button>${av.length ? '<div class="row" style="margin-top:8px"><button class="btn sm" data-act="debtsUpdate">↻ Actualizar saldos</button></div>' : ''}
     <h3>Presupuesto vs ejecución</h3>${bud || '<div class="card empty">Registra gastos para ver el avance.</div>'}`;
   }
 
@@ -250,8 +252,6 @@
       ${li('favManage', '⭐', 'Favoritos del registro rápido', 'Botones con monto y categoría')}
       ${li('cats', '🏷️', 'Categorías y presupuestos', 'Presupuesto mensual por categoría')}
       ${li('accounts', '🏦', 'Cuentas y bolsillos', 'Banco, efectivo, bolsillos')}
-      ${li('newPocket', '👝', 'Agregar bolsillo', 'Dentro de Bancolombia, Nequi u otra cuenta')}
-      ${li('editDebt', '💳', 'Agregar deuda', 'Las que vayas recordando; se ven en Plan')}
       ${li('adjust', '📈', 'Ajuste de fijos e ingreso', 'Aumento de salario, arriendo, seguridad social')}
       ${li('settings', '⚙️', 'Ajustes', 'Día de pago, ingreso esperado, meta de ahorro')}
       ${li('security', '🔒', 'Bloqueo con PIN y Face ID', Lock.enabled() ? 'Activado' + (Lock.hasFace() ? ' · con Face ID' : '') : 'Desactivado')}
@@ -266,11 +266,38 @@
   }
 
   // ---------- registrar movimiento ----------
-  function openTx(id, preset) {
+  // Lo que se puede crear desde ＋ → Crear (primero lo más usado)
+  const CREATE = [
+    ['rec', '📅', 'Pago fijo', 'Algo que pagas cada mes: arriendo, colegio, internet'],
+    ['pocket', '👝', 'Bolsillo', 'Plata apartada dentro de una de tus cuentas'],
+    ['debt', '💳', 'Deuda', 'Lo que debes: tarjeta, préstamo, crédito'],
+    ['bank', '🏦', 'Cuenta bancaria', 'Otro banco, billetera o efectivo']
+  ];
+  const plusTabs = '<div class="seg two mode"><button class="on" data-act="plusMode" data-k="reg">Registrar</button><button data-act="plusMode" data-k="create">Crear</button></div>';
+  const createBox = '<div id="createbox" hidden><p class="muted small">Esto se configura una vez; después solo registras los movimientos.</p><div class="card list" style="padding:4px 14px">' +
+    CREATE.map(([k, ico, t, s]) => `<button class="li" data-act="create" data-k="${k}"><div class="ico">${ico}</div><div><div style="font-weight:600">${t}</div><div class="muted small">${s}</div></div><span class="chev">›</span></button>`).join('') +
+    '</div><p class="muted small">Para cambiar o borrar: pagos fijos y deudas en <b>Plan</b>; cuentas y bolsillos tocando tus saldos en Inicio.</p></div>';
+  function plusMode(d) {
+    $$('[data-act=plusMode]').forEach(b => b.classList.toggle('on', b.dataset.k === d.k));
+    $('#txbox').hidden = d.k !== 'reg'; $('#createbox').hidden = d.k !== 'create';
+    if (document.activeElement) document.activeElement.blur(); // esconde el teclado
+  }
+  // Lleva a donde quedó lo que se acaba de crear
+  function goPlan(section) {
+    tab = 'plan'; planTab = 'cycle'; render();
+    const el = $('#sec-' + section); if (el) el.scrollIntoView();
+  }
+  function create(d) {
+    D = null;
+    if (d.k === 'rec') return editRec(null, () => goPlan('fixed'));
+    if (d.k === 'debt') return editDebt(null, () => goPlan('debts'));
+    editAcc(null, d.k); // al guardar muestra la lista de cuentas y bolsillos
+  }
+  function openTx(id, preset, withTabs) {
     const ex = id ? S.tx.find(t => t.id === id) : null;
     D = ex ? Object.assign({}, ex) : Object.assign({ type: 'expense', date: today(), account: defAcc(), amount: 0, group: 'life', cat: 'hormiga' }, preset || {});
     if (D.type === 'expense' && !catsOf(D.group).some(c => c.id === D.cat)) D.cat = (catsOf(D.group)[0] || {}).id;
-    sheet('<div id="txbox"></div>'); drawTx();
+    sheet(withTabs ? plusTabs + '<div id="txbox"></div>' + createBox : '<div id="txbox"></div>'); drawTx();
     const el = $('.amountin'); if (el && !ex && !D.amount) el.focus({ preventScroll: true });
   }
   const pills = (act, items, sel) => items.map(([v, l]) => `<button type="button" class="chipb ${v === sel ? 'on' : ''}" data-act="${act}" data-v="${esc(v)}">${l}</button>`).join('');
@@ -289,11 +316,11 @@
   }
   function drawTx() {
     const d = D, ed = !!d.id, has = d.receipt || d._blob;
-    const typ = [['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Transf.'], ['debt', 'Deuda']];
+    const typ = [['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Transf.'], ['debt', 'Pagar deuda']];
     let f = '';
     if (d.type === 'expense') f = catField(d);
     if (d.type === 'income') f = field('Fuente', pills('pickSource', C.INCOME_SOURCES.map(s => [s, esc(s)]), d.cat));
-    if (d.type === 'debt') f = field('Deuda', pills('pickDebt', activeDebts().map(x => [x.id, esc(x.name)]), d.debtId));
+    if (d.type === 'debt') f = field('Deuda', pills('pickDebt', activeDebts().map(x => [x.id, esc(x.name)]), d.debtId) || '<span class="muted small">Aún no tienes deudas. Créalas en ＋ → Crear.</span>');
     const accLabel = d.type === 'income' ? 'Entra a' : d.type === 'transfer' ? 'Desde' : 'Sale de';
     const yesterday = C.addDays(today(), -1);
     const w = d._warn ? `<div class="warnbox"><b>⚠ Antes de guardar</b>${d._warn.alerts.map(a => `<div style="margin-top:6px">• ${esc(a.msg)}</div>`).join('')}${d._warn.incomeKnown ? `<div class="small muted" style="margin-top:8px">Ahorro proyectado: ${M(d._warn.savingsBefore)} → <b>${M(d._warn.savingsAfter)}</b> (meta ${M(d._warn.goal)})</div>` : ''}<div class="row" style="margin-top:10px"><button class="btn sm" data-act="txRevise">Revisar</button><button class="btn sm danger" data-act="txForce">Guardar de todos modos</button></div></div>` : '';
@@ -400,11 +427,11 @@
   }
 
   // ---------- formularios concretos ----------
-  function editRec(id) {
+  function editRec(id, after) {
     const r = id ? S.recurring.find(x => x.id === id) : null;
     const v = r ? Object.assign({}, r, { kind: r.debtId ? 'debt' : 'expense', catKey: r.group ? r.group + '|' + r.cat : '' }) : { kind: 'expense', day: 15, account: defAcc(), active: true, catKey: 'surv|' + ((catsOf('surv')[0] || {}).id) };
     form({
-      title: r ? 'Editar fijo' : 'Nuevo gasto fijo', values: v,
+      title: r ? 'Editar fijo' : 'Nuevo gasto fijo', values: v, after,
       fields: [
         { k: 'name', label: 'Nombre', ph: 'Ej. Plan de celular' }, { k: 'amount', label: 'Monto mensual', type: 'money' },
         { k: 'day', label: 'Día del mes en que vence', type: 'number', ph: '1–31' },
@@ -419,17 +446,18 @@
         const n = { id: r ? r.id : C.uid(), name: o.name, amount: o.amount, day: Math.round(o.day), account: o.account, active: o.active, updated: Date.now(), note: r ? r.note : '' };
         if (o.kind === 'debt') n.debtId = o.debtId; else { const [g, c] = o.catKey.split('|'); n.group = g; n.cat = c; }
         const i = S.recurring.findIndex(x => x.id === n.id); if (i >= 0) S.recurring[i] = n; else S.recurring.push(n);
+        if (!r) toast('Pago fijo guardado ✓');
       },
       onDelete: r ? () => { r.deleted = true; r.updated = Date.now(); } : null
     });
   }
-  function editDebt(id) {
+  function editDebt(id, after) {
     const d = id ? S.debts.find(x => x.id === id) : null, info = d ? C.debtInfo(S, d) : null;
     const fixed = d && C.act(S.recurring).find(r => r.debtId === d.id);
     const v = d ? Object.assign({}, d, { balance: Math.round(info.balance), cuotasLeft: info.cuotasLeft }) : { kind: 'saldo', active: true };
     v.payDay = fixed ? fixed.day : null; v.payAccount = fixed ? fixed.account : defAcc();
     form({
-      title: d ? 'Editar deuda' : 'Nueva deuda', values: v,
+      title: d ? 'Editar deuda' : 'Nueva deuda', values: v, after,
       fields: [
         { k: 'name', label: 'Nombre' }, { k: 'kind', label: 'Tipo de deuda', type: 'select', options: [{ v: 'saldo', l: 'Saldo (tarjeta, crédito)' }, { v: 'cuotas', l: 'Cuotas fijas' }] },
         { k: 'balance', label: 'Saldo actual', type: 'money', showIf: { kind: 'saldo' }, hint: 'Al editarlo, el saldo queda exactamente en este valor.' },
@@ -452,7 +480,7 @@
         if (o.kind === 'cuotas') { n.cuota = o.cuota; n.plan = 0; n.min = 0; } else { n.min = o.min; n.plan = o.plan; n.cuota = 0; }
         const i = S.debts.findIndex(x => x.id === n.id); if (i >= 0) S.debts[i] = n; else S.debts.push(n);
         C.setDebtPayment(S, n, o.payDay, o.payAccount);
-        if (!d) toast('Deuda guardada ✓ La ves en Plan');
+        if (!d) toast('Deuda guardada ✓');
       },
       onDelete: d ? () => { d.deleted = true; d.updated = Date.now(); S.recurring.filter(r => r.debtId === d.id).forEach(r => { r.deleted = true; r.updated = Date.now(); }); } : null
     });
@@ -606,7 +634,7 @@
     <h3>Tus saldos</h3>${accs().filter(a => a.kind !== 'pocket').map(a => suField(`${esc(a.icon || '')} ${esc(a.name)}${a.kind === 'bank' ? ' (sin contar bolsillos)' : ''}`, suMoney(`data-su-acc="${a.id}"`))).join('')}
     <h3>Bolsillos</h3><div id="su-pocket"></div><button type="button" class="btn sm" data-act="suAdd" data-k="pocket">＋ Agregar bolsillo</button>
     <h3>Deudas</h3><div id="su-debt"></div><button type="button" class="btn sm" data-act="suAdd" data-k="debt">＋ Agregar deuda</button>
-    <p class="muted small">Más adelante: bolsillos en <b>Más → Cuentas y bolsillos</b>; deudas en <b>Más → Agregar deuda</b>. Tu salario se registra cuando te llegue.</p>
+    <p class="muted small">Más adelante: bolsillos, deudas y pagos fijos en <b>＋ → Crear</b>. Tu salario se registra cuando te llegue.</p>
     <div class="row actions"><button type="button" class="btn primary" data-act="suSave">Empezar</button></div>`);
   }
   function suSave() {
@@ -785,7 +813,7 @@
   function helpSheet() {
     sheet(`<h2>Ayuda</h2><div class="card"><b>Instalarla en tu iPhone</b><ol class="small" style="padding-left:18px;margin:8px 0 0"><li>Ábrela en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).</li><li>Toca el botón Compartir ⬆︎.</li><li>“Agregar a pantalla de inicio”.</li><li>Pon tus datos en la app instalada: guarda aparte de Safari.</li></ol></div>
     <div class="card"><b>Rutina sugerida</b><div class="small" style="margin-top:6px">• Gastos pequeños: toca un favorito o ＋ (5 segundos).<br>• Pagos grandes: ＋ y adjunta el pantallazo del comprobante.<br>• Cada semana: Más → Cuadre.<br>• Cuando quieras trabajar con Claude: Más → Exportar.</div></div>
-    <div class="card"><b>Bolsillos y ciclo</b><div class="small" style="margin-top:6px">• Más → Cuentas y bolsillos: crea, mueve plata y quita bolsillos.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.</div></div>
+    <div class="card"><b>Bolsillos y ciclo</b><div class="small" style="margin-top:6px">• ＋ → Crear: pago fijo, bolsillo, deuda o cuenta.<br>• Más → Cuentas y bolsillos: edita, mueve plata y quita.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.</div></div>
     <div class="card"><b>Más funciones</b><div class="small" style="margin-top:6px">• Plan → Historial: gráficos por ciclo.<br>• Plan → Recordatorios: pagos en el Calendario.<br>• Más → Importar extracto del banco.<br>• Más → Bloqueo con PIN y Face ID.</div></div>
     <div class="card"><b>Alertas automáticas</b><div class="small" style="margin-top:6px">Al guardar un gasto, si rompe tu meta de ahorro, deja sin fondos un pago pendiente o se pasa del presupuesto, te lo muestra antes de guardar.</div></div>`);
   }
@@ -826,7 +854,7 @@
   // ---------- acciones ----------
   const A = {
     tab: (d) => { tab = d.t; render(); window.scrollTo(0, 0); },
-    new: () => openTx(),
+    new: () => openTx(null, null, true), plusMode, create,
     closeSheet,
     toastAct: () => { $('#toast').classList.remove('show'); toastFn && toastFn(); },
     fav: d => quickFav(S.favorites.find(f => f.id === d.id)),

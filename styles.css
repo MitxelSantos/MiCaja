@@ -147,6 +147,8 @@ body.noscroll #toast{bottom:auto;top:calc(env(safe-area-inset-top) + 12px)}
 button.pill{border:0;font-family:inherit}
 .pill.warn{color:var(--wn)}
 .seg.two{grid-template-columns:1fr 1fr}
+.seg.mode{margin:0 44px 10px 0}.seg.mode button{font-size:14.5px}
+.seg.mode~#txbox .seg{margin-right:0}
 summary{font-weight:650;cursor:pointer;font-size:14px}
 code{font-size:12px;word-break:break-all;user-select:all;-webkit-user-select:all}
 /* gráficos */

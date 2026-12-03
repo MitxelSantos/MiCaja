@@ -63,9 +63,9 @@ No pide día de pago ni salario. Cuando te paguen, toca **“¿Ya te pagaron?”
 Si habías llenado el asistente de una versión anterior, esos datos se conservan. Para empezar limpio: **Más → Restablecer** (borra los datos de ese teléfono).
 
 ## Bolsillos, deudas y ciclo
-- **Bolsillos:** **Más → Agregar bolsillo** (o toca los saldos en Inicio). Eliges de qué cuenta es. Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
+- **Bolsillos:** **＋ → Crear → Bolsillo** (o toca los saldos en Inicio). Eliges de qué cuenta es. Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
 - **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
-- **Deudas:** **Más → Agregar deuda** (o **Plan → ＋ Agregar deuda**), cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
+- **Deudas:** **＋ → Crear → Deuda**, cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** se agregan en **Plan**.
 - **Fijo que ya habías pagado** antes de anotar tus saldos: **Plan → Pagar** y marca **Ya está descontado de mi saldo**.
 - **Ocultar montos:** el ojo de la tarjeta de saldo en Inicio. Tapa las cifras en pantalla; no cambia lo que exportas.
@@ -73,7 +73,8 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Uso diario
 - **Favoritos** (inicio): un toque registra el gasto con monto fijo (con “Deshacer”); los de monto variable abren el formulario.
-- **＋**: Gasto / Ingreso / Transferencia (retiros, bolsillos) / Pago de deuda, con listas desplegables y comprobante opcional (foto o pantallazo; se recomienda desde el monto configurado).
+- **＋ → Crear**: pago fijo, bolsillo, deuda o cuenta bancaria (se configura una vez).
+- **＋ → Registrar**: Gasto / Ingreso / Transferencia (retiros, bolsillos) / Pagar deuda, con listas desplegables y comprobante opcional (foto o pantallazo; se recomienda desde el monto configurado).
 - **Plan**: fijos del ciclo con botón *Pagar*, deudas en orden Avalancha, presupuesto vs ejecución.
 - **Más → Cuadre**: compara con tu app del banco y tu billetera.
 - **Alertas**: al guardar un gasto se avisa si rompe tu meta de ahorro, deja sin fondos un pago pendiente, deja una cuenta en negativo o supera un presupuesto.

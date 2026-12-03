@@ -89,6 +89,12 @@ def open_more(page, action):
     page.click(f".li[data-act={action}]")
 
 
+def create(page, kind):
+    page.click("#tabbar [data-act=new]")
+    page.click("[data-act=plusMode][data-k=create]")
+    page.click(f"[data-act=create][data-k={kind}]")
+
+
 def close_sheet(page):
     page.click("#sheet [data-act=closeSheet].x")
 
@@ -308,7 +314,7 @@ def test_ojo_oculta_los_montos(p, browsers, url):
     ctx.close()
 
 
-def test_agregar_bolsillo_desde_mas(p, browsers, url):
+def test_agregar_bolsillo_desde_el_boton_mas(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
     errors = watch(page)
@@ -323,12 +329,58 @@ def test_agregar_bolsillo_desde_mas(p, browsers, url):
     first.locator("[data-su-f=amount]").fill("20000")
     page.click("[data-act=suSave]")
     expect(page.locator("#sheet")).to_have_count(0)
-    open_more(page, "newPocket")
+    create(page, "pocket")
     page.fill("#gform [name=name]", "Arriendo")
     page.select_option("#gform [name=parent]", "bank")
     page.click("[data-act=formSave]")
     pockets = [(a["name"], a["parent"]) for a in state(page)["accounts"] if a["kind"] == "pocket"]
     assert pockets == [("Regalos", "nequi"), ("Arriendo", "bank")], pockets
+    assert not errors, errors
+    ctx.close()
+
+
+def test_boton_mas_registrar_o_crear(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.click("#tabbar [data-act=new]")
+    # abre en Registrar, listo para escribir el monto; crear está al lado
+    expect(page.locator("#txbox")).to_be_visible()
+    expect(page.locator("#createbox")).to_be_hidden()
+    expect(page.locator("[data-act=txType][data-k=debt]")).to_have_text("Pagar deuda")
+    page.fill(".amountin", "7000")
+    page.click("[data-act=plusMode][data-k=create]")
+    expect(page.locator("#txbox")).to_be_hidden()
+    assert page.locator("#createbox [data-act=create]").evaluate_all("l => l.map(b => b.dataset.k)") == ["rec", "pocket", "debt", "bank"]
+    page.click("[data-act=plusMode][data-k=reg]")
+    expect(page.locator(".amountin")).to_have_value("7.000")  # no se pierde lo escrito
+
+    # un fijo cuya fecha ya pasó antes de empezar a usar la app también queda a la vista
+    page.click("[data-act=plusMode][data-k=create]")
+    page.click("[data-act=create][data-k=rec]")
+    page.fill("#gform [name=name]", "Colegio")
+    page.fill("#gform [name=amount]", "300000")
+    page.fill("#gform [name=day]", "1" if TODAY.day > 1 else "28")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#app")).to_contain_text("Colegio")
+    if TODAY.day > 1:
+        expect(page.locator("#app")).to_contain_text("desde el próximo ciclo")
+
+    create(page, "bank")
+    page.fill("#gform [name=name]", "Davivienda")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#sheet")).to_contain_text("Davivienda")
+    close_sheet(page)
+    # al editar un movimiento o pagar un fijo no aparecen las pestañas
+    spend(page, 1000)
+    page.click("#tabbar [data-t=mov]")
+    page.click("[data-act=openTx]")
+    expect(page.locator("[data-act=plusMode]")).to_have_count(0)
+    close_sheet(page)
+    page.click("#tabbar [data-t=more]")
+    expect(page.locator(".li[data-act=editDebt], .li[data-act=newPocket]")).to_have_count(0)
     assert not errors, errors
     ctx.close()
 
@@ -445,13 +497,13 @@ def test_agregar_deuda_despues(p, browsers, url):
     errors = watch(page)
     page.goto(url)
     setup(page)
-    open_more(page, "editDebt")
+    create(page, "debt")
     page.fill("#gform [name=name]", "Moto")
     page.fill("#gform [name=balance]", "900000")
     page.click("[data-act=formSave]")
-    expect(page.locator("#toast")).to_contain_text("La ves en Plan")
-    page.click("#tabbar [data-t=plan]")
-    expect(page.locator("#view, body").first).to_contain_text("Moto")
+    expect(page.locator("#toast")).to_contain_text("Deuda guardada")
+    expect(page.locator("#tabbar [data-t=plan]")).to_have_class("on")  # lleva a donde quedó
+    expect(page.locator("#app")).to_contain_text("Moto")
     page.click("button:has-text('Agregar deuda')")
     page.fill("#gform [name=name]", "Amigo")
     page.fill("#gform [name=balance]", "100000")
@@ -597,6 +649,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_boton_mas_registrar_o_crear, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]
