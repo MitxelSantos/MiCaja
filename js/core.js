@@ -96,7 +96,8 @@
   function balances(state) {
     const b = {};
     for (const a of act(state.accounts)) b[a.id] = a.opening || 0;
-    for (const t of live(state)) for (const [id, d] of txEffects(t)) if (id in b) b[id] += d;
+    // inBalance: el pago ya estaba descontado del saldo con el que se empezó
+    for (const t of live(state)) if (!t.inBalance) for (const [id, d] of txEffects(t)) if (id in b) b[id] += d;
     return b;
   }
   function totals(state) {
@@ -128,7 +129,7 @@
   }
   function debtInfo(state, d) {
     const pays = live(state).filter(t => t.type === 'debt' && t.debtId === d.id);
-    const principal = sum(pays, t => t.amount - (t.interest || 0));
+    const principal = sum(pays.filter(t => !t.inBalance), t => t.amount - (t.interest || 0));
     const interestPaid = sum(pays, t => t.interest || 0);
     const balance = Math.max(0, (d.startBalance || 0) - principal);
     const original = Math.max(d.original || 0, d.startBalance || 0);
@@ -294,7 +295,7 @@
   function applySetup(state, data, today) {
     const now = Date.now();
     for (const a of state.accounts) if (a.id in (data.balances || {})) { a.opening = data.balances[a.id] || 0; a.updated = now; }
-    (data.pockets || []).forEach(p => state.accounts.push({ id: 'a_' + uid(), name: p.name, kind: 'pocket', icon: '👝', parent: 'bank', locked: true, opening: p.amount || 0, goal: 0, updated: now }));
+    (data.pockets || []).forEach(p => state.accounts.push({ id: 'a_' + uid(), name: p.name, kind: 'pocket', icon: '👝', parent: p.parent || 'bank', locked: true, opening: p.amount || 0, goal: 0, updated: now }));
     (data.debts || []).forEach(d => state.debts.push({ id: 'd_' + uid(), name: d.name, kind: 'saldo', startBalance: d.balance || 0, original: d.balance || 0, plan: d.plan || 0, min: 0, rate: d.rate == null ? null : d.rate, active: true, balAt: today, updated: now }));
     if (data.name) state.settings = Object.assign({}, state.settings, { name: data.name, updated: now });
     state.setupDone = true; state.setupDate = today;
@@ -556,6 +557,7 @@
   // ---------- exportación para Claude ----------
   const mdEsc = s => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\n/g, ' ');
   const mdTable = (h, rows) => '| ' + h.join(' | ') + ' |\n|' + h.map(() => '---').join('|') + '|\n' + rows.map(r => '| ' + r.map(mdEsc).join(' | ') + ' |').join('\n');
+  const noteOf = t => [t.note, t.inBalance ? '(ya descontado del saldo)' : ''].filter(Boolean).join(' ');
   function exportSummary(state, today) {
     const tt = totals(state), ov = debtOverall(state), sm = cycleSummary(state, today), pr = projection(state, today);
     const cy = sm.cycle, L = [];
@@ -577,7 +579,7 @@
     const al = alerts(state, today);
     L.push('## Alertas'); L.push(al.length ? al.map(a => `- [${a.level}] ${a.msg}`).join('\n') : '- Sin alertas', '');
     L.push('## Movimientos del ciclo');
-    const rows = sm.txs.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.updated || 0) - (b.updated || 0)).map(t => [t.date, TYPE_LABEL[t.type], t.type === 'transfer' ? accName(state, t.account) + ' → ' + accName(state, t.to) : accName(state, t.account), t.type === 'expense' ? GROUPS[t.group] + ' / ' + catName(state, t) : catName(state, t), money(t.amount), t.note || '', t.receipt ? 'sí' : '']);
+    const rows = sm.txs.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.updated || 0) - (b.updated || 0)).map(t => [t.date, TYPE_LABEL[t.type], t.type === 'transfer' ? accName(state, t.account) + ' → ' + accName(state, t.to) : accName(state, t.account), t.type === 'expense' ? GROUPS[t.group] + ' / ' + catName(state, t) : catName(state, t), money(t.amount), noteOf(t), t.receipt ? 'sí' : '']);
     L.push(mdTable(['Fecha', 'Tipo', 'Cuenta', 'Grupo / categoría', 'Monto', 'Nota', 'Comprobante'], rows), '');
     const prev = cycleOf(state, addDays(cy.start, -1)), ps = cycleSummary(state, today, prev);
     L.push(`## Ciclo anterior (${prev.start} → ${prev.end})`, `Ingresos ${money(ps.income)} · Gastado ${money(ps.spent)} · Neto ${money(ps.income - ps.spent)}`);
@@ -591,7 +593,7 @@
   function exportCSV(state, opts) {
     opts = opts || {}; const sep = opts.sep || ',';
     const head = ['fecha', 'tipo', 'cuenta', 'destino', 'grupo', 'categoria', 'monto', 'intereses', 'nota', 'comprobante'];
-    const rows = live(state).filter(t => (!opts.from || t.date >= opts.from) && (!opts.to || t.date <= opts.to)).sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.type, accName(state, t.account), t.to ? accName(state, t.to) : '', t.group ? GROUPS[t.group] : '', catName(state, t), t.amount, t.interest || '', t.note || '', t.receipt ? 'si' : '']);
+    const rows = live(state).filter(t => (!opts.from || t.date >= opts.from) && (!opts.to || t.date <= opts.to)).sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.type, accName(state, t.account), t.to ? accName(state, t.to) : '', t.group ? GROUPS[t.group] : '', catName(state, t), t.amount, t.interest || '', noteOf(t), t.receipt ? 'si' : '']);
     return csvOut([head].concat(rows), sep);
   }
   function exportDebtsCSV(state, sep) {

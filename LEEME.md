@@ -63,10 +63,12 @@ No pide día de pago ni salario. Cuando te paguen, toca **“¿Ya te pagaron?”
 Si habías llenado el asistente de una versión anterior, esos datos se conservan. Para empezar limpio: **Más → Restablecer** (borra los datos de ese teléfono).
 
 ## Bolsillos, deudas y ciclo
-- **Bolsillos:** **Más → Cuentas y bolsillos** (o toca los saldos en Inicio). Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
+- **Bolsillos:** **Más → Agregar bolsillo** (o toca los saldos en Inicio). Eliges de qué cuenta es. Crea los que quieras, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
 - **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
 - **Deudas:** **Más → Agregar deuda** (o **Plan → ＋ Agregar deuda**), cuando las recuerdes. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** se agregan en **Plan**.
+- **Fijo que ya habías pagado** antes de anotar tus saldos: **Plan → Pagar** y marca **Ya está descontado de mi saldo**.
+- **Ocultar montos:** el ojo de la tarjeta de saldo en Inicio. Tapa las cifras en pantalla; no cambia lo que exportas.
 - **Ciclo:** empieza el día en que registras un ingreso en la categoría **Salario**. Dos pagos con menos de 20 días de diferencia (quincenas) no lo parten. Sin salario registrado se usa el mes calendario. Si prefieres un día fijo, ponlo en **Más → Ajustes → Día de pago**.
 
 ## Uso diario

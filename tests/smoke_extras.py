@@ -251,6 +251,88 @@ def test_bienvenida_con_google_en_la_app_instalada(p, browsers, url):
     ctx.close()
 
 
+def test_fijo_ya_pagado_no_descuenta(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.click("#tabbar [data-t=plan]")
+    page.click("[data-act=editRec]:not([data-id])")
+    page.fill("#gform [name=name]", "Colegio")
+    page.fill("#gform [name=amount]", "300000")
+    page.fill("#gform [name=day]", "28")
+    page.click("[data-act=formSave]")
+    page.click("[data-act=pay]")
+    page.check("[data-f=inBalance]")
+    page.click("[data-act=txSave]")
+    expect(page.locator("#toast")).to_contain_text("Tu saldo no cambió")
+    expect(page.locator("#app")).to_contain_text("pagado")
+    page.click("#tabbar [data-t=home]")
+    expect(page.locator(".hero .big")).to_have_text("$5.680.000")
+    assert state(page)["tx"][0]["inBalance"] is True
+    assert not errors, errors
+    ctx.close()
+
+
+def test_ojo_oculta_los_montos(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    spend(page, 12000)
+    money = re.compile(r"\$\s?\d")
+    shown = lambda: page.evaluate("document.body.innerText")
+    page.click("[data-act=toggleHide]")
+    expect(page.locator(".hero .big")).to_have_text("$ ••••")
+    assert not money.search(shown()), shown()
+    # también en las demás pantallas, hojas y avisos
+    for tab in ("mov", "plan"):
+        page.click(f"#tabbar [data-t={tab}]")
+        page.wait_for_timeout(100)
+        assert not money.search(shown()), (tab, shown())
+    page.click("#tabbar [data-t=home]")
+    page.click(".hero .sub")
+    page.wait_for_timeout(300)
+    assert not money.search(shown()), shown()
+    close_sheet(page)
+    spend(page, 5000)
+    assert not money.search(page.locator("#toast").inner_text())
+    page.reload()  # se recuerda al volver a abrir
+    expect(page.locator(".hero .big")).to_have_text("$ ••••")
+    page.click("[data-act=toggleHide]")
+    expect(page.locator(".hero .big")).to_have_text("$5.663.000")
+    assert state(page)["tx"][0]["amount"] == 12000  # solo se tapa la vista, no los datos
+    assert not errors, errors
+    ctx.close()
+
+
+def test_agregar_bolsillo_desde_mas(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    to_form(page)
+    page.fill("[data-su-acc=nequi]", "100000")
+    page.click("[data-act=suAdd][data-k=pocket]")
+    page.click("[data-act=suAdd][data-k=pocket]")  # una fila vacía no estorba
+    first = page.locator("[data-su=pocket]").first
+    first.locator("[data-su-f=name]").fill("Regalos")
+    first.locator("[data-su-f=parent]").select_option("nequi")
+    first.locator("[data-su-f=amount]").fill("20000")
+    page.click("[data-act=suSave]")
+    expect(page.locator("#sheet")).to_have_count(0)
+    open_more(page, "newPocket")
+    page.fill("#gform [name=name]", "Arriendo")
+    page.select_option("#gform [name=parent]", "bank")
+    page.click("[data-act=formSave]")
+    pockets = [(a["name"], a["parent"]) for a in state(page)["accounts"] if a["kind"] == "pocket"]
+    assert pockets == [("Regalos", "nequi"), ("Arriendo", "bank")], pockets
+    assert not errors, errors
+    ctx.close()
+
+
 def test_historial_y_graficos(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -515,6 +597,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

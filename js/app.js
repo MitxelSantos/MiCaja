@@ -85,7 +85,7 @@
     const sign = t.type === 'income' ? '+' : t.type === 'expense' || t.type === 'debt' ? '−' : t.type === 'adjust' ? (t.amount < 0 ? '−' : '+') : '';
     const cls = t.type === 'income' || (t.type === 'adjust' && t.amount > 0) ? 'in' : t.type === 'transfer' ? 'tr' : 'out';
     const acc = t.type === 'transfer' ? `${C.accName(S, t.account)} → ${C.accName(S, t.to)}` : C.accName(S, t.account);
-    return `<div class="item" data-act="openTx" data-id="${t.id}"><div class="ico">${txIcon(t)}</div><div class="grow"><div class="t">${esc(C.catName(S, t))}${t.receipt ? ' 📎' : ''}</div><div class="s">${esc(acc)}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div class="amt ${cls}">${sign}${M(Math.abs(t.amount))}</div></div>`;
+    return `<div class="item" data-act="openTx" data-id="${t.id}"><div class="ico">${txIcon(t)}</div><div class="grow"><div class="t">${esc(C.catName(S, t))}${t.receipt ? ' 📎' : ''}</div><div class="s">${esc(acc)}${t.inBalance ? ' · ya descontado' : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div class="amt ${cls}">${sign}${M(Math.abs(t.amount))}</div></div>`;
   }
 
   // ---------- vistas ----------
@@ -110,6 +110,24 @@
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
   const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const local = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  // ---------- ocultar montos (ojo en Inicio) ----------
+  // Tapa cualquier cifra en pesos que se dibuje: saldos, listas, alertas, gráficos y avisos.
+  const MONEY = /\$\s?\d+(?:[.,]\d+)*[kM]?/g;
+  const masked = () => local('mc_hide') === '1';
+  function maskNode(node) {
+    if (node.nodeType === 3) { const v = node.nodeValue.replace(MONEY, '$ ••••'); if (v !== node.nodeValue) node.nodeValue = v; return; }
+    if (node.nodeType !== 1) return;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walker.nextNode());) maskNode(n);
+  }
+  new MutationObserver(list => {
+    if (masked()) for (const m of list) { if (m.type === 'characterData') maskNode(m.target); else m.addedNodes.forEach(maskNode); }
+  }).observe(document.body, { childList: true, characterData: true, subtree: true });
+  function toggleHide() {
+    try { localStorage.setItem('mc_hide', masked() ? '0' : '1'); } catch (e) { }
+    $('#toast').classList.remove('show'); $('#toast').textContent = ''; render();
+  }
+
   function installCard() {
     if (!isIOS() || installed() || local('mc_noinstall')) return '';
     const keep = S.setupDone ? 'La app instalada empieza vacía: antes guarda un respaldo en <b>Más → Exportar → Respaldo JSON</b> y allá toca <b>Importar respaldo</b>.' : 'Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.';
@@ -131,17 +149,17 @@
     const dp = Math.round((ov.progress || 0) * 100), cy = sm.cycle;
     const dayN = C.diffDays(cy.start, t) + 1;
     const pockets = accs().filter(x => x.kind === 'pocket');
-    const chips = accs().filter(x => x.kind !== 'pocket').map(x => [(x.icon || '🏦') + ' ' + esc(shortName(x)), tot.byAccount[x.id]]);
-    if (pockets.length) chips.push(['👝 Bolsillos', C.sum(pockets, p => tot.byAccount[p.id])]);
+    const chips = accs().filter(x => x.kind !== 'pocket').map(x => [(x.icon || '🏦') + ' ' + esc(shortName(x)), M(tot.byAccount[x.id])]);
+    chips.push(['👝 Bolsillos', pockets.length ? M(C.sum(pockets, p => tot.byAccount[p.id])) : '＋ Crear']);
     const salaried = S.settings.payday || C.salaryAnchors(S).length;
     return `
     <div class="hdr"><div><div class="muted small">${C.fdate(t)} · día ${dayN} del ${salaried ? 'ciclo' : 'mes'}</div><h1>Hola${S.settings.name ? ', ' + esc(S.settings.name) : ' 👋'}</h1></div>${syncPill()}</div>
     ${installCard()}
     ${backupCard()}
     ${S.setupDone ? '' : '<div class="card install"><b>👋 Falta un paso</b><div class="small">Dime tus saldos actuales para empezar a registrar.</div><button class="btn sm primary" data-act="setup">Configurar saldos</button></div>'}
-    <div class="card hero"><div class="lbl">Saldo actual total</div><div class="big money">${M(tot.total)}</div>
+    <div class="card hero"><button class="eye" data-act="toggleHide" aria-label="${masked() ? 'Mostrar montos' : 'Ocultar montos'}">${masked() ? '🙈' : '👁️'}</button><div class="lbl">Saldo actual total</div><div class="big money">${M(tot.total)}</div>
       <div class="avail">Disponible <b>${M(tot.available)}</b></div>
-      <div class="sub n${chips.length}" data-act="accounts">${chips.map(([l, v]) => `<div class="chip">${l}<b>${M(v)}</b></div>`).join('')}</div></div>
+      <div class="sub n${chips.length}" data-act="accounts">${chips.map(([l, v]) => `<div class="chip">${l}<b>${v}</b></div>`).join('')}</div></div>
     ${S.setupDone && !sm.income ? `<button class="card salary" data-act="newSalary"><span class="e">💰</span><span><b>¿Ya te pagaron?</b><span class="muted small">Registra tu salario cuando llegue${S.settings.payday ? '.' : ': ese día arranca tu ciclo.'}</span></span></button>` : ''}
     <div class="trio">
       <div class="stat"><div class="ring" data-p="${dp}"><i>${dp}%</i></div><div class="l">Progreso deudas<br>${short(ov.balance)} por pagar</div></div>
@@ -232,6 +250,7 @@
       ${li('favManage', '⭐', 'Favoritos del registro rápido', 'Botones con monto y categoría')}
       ${li('cats', '🏷️', 'Categorías y presupuestos', 'Presupuesto mensual por categoría')}
       ${li('accounts', '🏦', 'Cuentas y bolsillos', 'Banco, efectivo, bolsillos')}
+      ${li('newPocket', '👝', 'Agregar bolsillo', 'Dentro de Bancolombia, Nequi u otra cuenta')}
       ${li('editDebt', '💳', 'Agregar deuda', 'Las que vayas recordando; se ven en Plan')}
       ${li('adjust', '📈', 'Ajuste de fijos e ingreso', 'Aumento de salario, arriendo, seguridad social')}
       ${li('settings', '⚙️', 'Ajustes', 'Día de pago, ingreso esperado, meta de ahorro')}
@@ -287,6 +306,7 @@
       ${d.type === 'transfer' ? field('Hacia', accPills('pickTo', d.to)) : ''}
       ${d.type === 'debt' ? `<label class="fld"><span>De este pago, intereses (opcional)</span><input data-f="interest" data-money inputmode="numeric" placeholder="0" value="${fmtN(d.interest)}"><div class="hint">Solo el capital baja tu saldo de deuda.</div></label>` : ''}
       <div class="fld"><span>Fecha</span><div class="daterow">${pills('pickDate', [[today(), 'Hoy'], [yesterday, 'Ayer']], d.date)}<input type="date" data-f="date" value="${d.date}"></div></div>
+      ${d.recId ? `<label class="fld chk"><input type="checkbox" data-f="inBalance" ${d.inBalance ? 'checked' : ''}><span>Ya está descontado de mi saldo<div class="hint">Márcalo si lo pagaste antes de anotar tus saldos: queda como pagado y no se resta otra vez.</div></span></label>` : ''}
       <label class="fld"><span>Nota (opcional)</span><input data-f="note" placeholder="Ej. almuerzo del trabajo" value="${esc(d.note || '')}"></label>
       <div class="rcpt ${rcptNeeded(d) ? 'rec' : ''}"><div id="rthumb" style="${has ? '' : 'display:none'}"></div><div class="grow"><b>📎 Comprobante</b><div class="muted small" id="rhint">${rcptHint(d)}</div></div><label class="btn sm">${has ? 'Cambiar' : 'Adjuntar'}<input type="file" accept="image/*" hidden id="rfile"></label></div>
       ${has ? '<div style="margin:-6px 0 10px"><button class="btn sm ghost danger" data-act="rcptRemove">Quitar comprobante</button></div>' : ''}
@@ -322,6 +342,7 @@
     if (d.type === 'transfer') t.to = d.to;
     if (d.type === 'debt') { t.debtId = d.debtId; t.interest = d.interest || 0; t.group = 'debt'; }
     if (d.recId) t.recId = d.recId;
+    if (d.recId && d.inBalance) t.inBalance = true;
     if (d.receipt && !d._rm) t.receipt = d.receipt;
     if (!d.id && !force && (d.type === 'expense' || d.type === 'debt')) {
       const imp = C.impactOf(S, t, today());
@@ -333,7 +354,7 @@
     const bal = C.totals(S).byAccount;
     const th = S.settings.receiptThreshold || 0;
     const needR = !t.receipt && th > 0 && t.amount >= th && t.account !== 'cash' && t.type !== 'income';
-    toast(`Guardado · ${C.accName(S, t.account)} ${M(bal[t.account])}`, needR ? { label: '📎 Comprobante', fn: () => openTx(t.id) } : undefined);
+    toast(t.inBalance ? 'Marcado como pagado ✓ Tu saldo no cambió' : `Guardado · ${C.accName(S, t.account)} ${M(bal[t.account])}`, needR ? { label: '📎 Comprobante', fn: () => openTx(t.id) } : undefined);
   }
   function quickFav(f) {
     const base = { type: f.type, account: f.account, group: f.group, cat: f.cat, debtId: f.debtId, to: f.to, amount: f.amount || 0, note: '' };
@@ -537,7 +558,9 @@
   const suField = (label, attrs) => `<label class="fld"><span>${label}</span><input ${attrs}></label>`;
   const suMoney = attr => `${attr} data-money inputmode="numeric" placeholder="0"`;
   const suRow = kind => `<div class="card su-row" data-su="${kind}"><button type="button" class="su-x" data-act="suRemove" aria-label="Quitar">✕</button>` + (kind === 'pocket'
-    ? suField('Nombre del bolsillo', 'data-su-f="name" placeholder="Ej. Vacaciones"') + suField('Cuánto tiene hoy', suMoney('data-su-f="amount"'))
+    ? suField('Nombre del bolsillo', 'data-su-f="name" placeholder="Ej. Vacaciones"') +
+      `<label class="fld"><span>¿De qué cuenta es?</span><select data-su-f="parent">${accs().filter(a => a.kind === 'bank').map(a => `<option value="${a.id}">${a.icon || ''} ${esc(a.name)}</option>`).join('')}</select></label>` +
+      suField('Cuánto tiene hoy', suMoney('data-su-f="amount"'))
     : suField('¿Qué deuda es?', 'data-su-f="name" placeholder="Ej. Tarjeta de crédito"') + suField('Cuánto debes hoy', suMoney('data-su-f="balance"')) +
       `<div class="g2">${suField('Pago al mes (opcional)', suMoney('data-su-f="plan"'))}${suField('Tasa EA % (opcional)', 'data-su-f="rate" inputmode="decimal" placeholder="—"')}</div>`) + '</div>';
   const restoreInput = '<input type="file" accept="application/json,.json" hidden id="impfile">';
@@ -588,12 +611,12 @@
   }
   function suSave() {
     const rows = kind => $$(`[data-su=${kind}]`).map(row => { const o = {}; $$('[data-su-f]', row).forEach(i => o[i.dataset.suF] = i.value.trim()); return o; })
-      .filter(o => Object.values(o).some(Boolean));
+      .filter(o => Object.entries(o).some(([k, v]) => k !== 'parent' && v)); // la lista de cuentas siempre trae valor
     const pockets = rows('pocket'), debts = rows('debt');
     if (pockets.concat(debts).some(o => !o.name)) return toast('Ponle nombre a cada bolsillo y deuda');
     const balances = {}; $$('[data-su-acc]').forEach(i => balances[i.dataset.suAcc] = parseM(i.value));
     const rate = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
-    C.applySetup(S, { balances, pockets: pockets.map(p => ({ name: p.name, amount: parseM(p.amount) })), debts: debts.map(d => ({ name: d.name, balance: parseM(d.balance), plan: parseM(d.plan), rate: rate(d.rate) })) }, today());
+    C.applySetup(S, { balances, pockets: pockets.map(p => ({ name: p.name, parent: p.parent, amount: parseM(p.amount) })), debts: debts.map(d => ({ name: d.name, balance: parseM(d.balance), plan: parseM(d.plan), rate: rate(d.rate) })) }, today());
     closeSheet(); save(); toast('¡Listo! Cuando te paguen, registra tu salario.');
   }
 
@@ -850,11 +873,12 @@
     security: securitySheet, pinSave, lockOff: () => { if (confirm('¿Quitar el bloqueo?')) { Lock.disable(); render(); securitySheet(); } },
     faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast('Face ID activado ✓'); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast('No se activó Face ID. Revisa que el Llavero de iCloud (Contraseñas) esté activado.'); }),
     faceOff: () => { Lock.removeFace(); render(); securitySheet(); },
-    txRepeat: () => { D = Object.assign({}, D, { id: undefined, date: today(), receipt: undefined, recId: undefined, _blob: null, _warn: null }); drawTx(); toast('Copia para hoy: revisa y guarda'); },
+    txRepeat: () => { D = Object.assign({}, D, { id: undefined, date: today(), receipt: undefined, recId: undefined, inBalance: false, _blob: null, _warn: null }); drawTx(); toast('Copia para hoy: revisa y guarda'); },
     help: helpSheet, setup: setupSheet, suSave, suGoogle, suSkip,
     suBrowser: () => { try { localStorage.setItem('mc_browser', '1'); } catch (e) { } setupSheet(); },
     suAdd: d => { const list = $('#su-' + d.k); list.insertAdjacentHTML('beforeend', suRow(d.k)); $('input', list.lastElementChild).focus(); },
     suRemove: (d, el) => el.closest('.su-row').remove(),
+    toggleHide,
     dismissInstall: () => { try { localStorage.setItem('mc_noinstall', '1'); } catch (e) { } render(); },
     errlog: errlogSheet, copyLog: () => { mcErrors.copy(mcErrors.text()); toast('Registro copiado ✓'); },
     clearLog: () => { mcErrors.clear(); errlogSheet(); render(); }, repair: () => mcErrors.repair(),
@@ -879,7 +903,8 @@
     if (el.id === 'mvq') { mv.q = el.value; const pos = el.selectionStart; render(); const n = $('#mvq'); n.focus(); n.setSelectionRange(pos, pos); return; }
     if (el.dataset.cu) return cuDiff(el.dataset.cu);
     if (D && el.dataset.f) {
-      const f = el.dataset.f; D[f] = el.matches('[data-money]') ? parseM(el.value) : el.value;
+      const f = el.dataset.f; D[f] = el.type === 'checkbox' ? el.checked : el.matches('[data-money]') ? parseM(el.value) : el.value;
+      if (el.type === 'checkbox') D._warn = null;
       // sin redibujar para no perder el foco
       if (f === 'amount') { $('.rcpt').classList.toggle('rec', rcptNeeded(D)); $('#rhint').textContent = rcptHint(D); }
     }

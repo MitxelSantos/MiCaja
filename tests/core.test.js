@@ -296,4 +296,18 @@ t('pago mensual de una deuda', () => {
   Core.setDebtPayment(s, d, 10, 'bank'); d.plan = 150; Core.setDebtPayment(s, d, 12, 'nequi');
   assert.deepStrictEqual(s.recurring.map(r => [r.amount, r.day, r.account, r.debtId]), [[150, 12, 'nequi', d.id]]);
 });
+t('pago ya descontado del saldo: queda pagado sin restar dos veces', () => {
+  const s = base();
+  const before = Core.totals(s).byAccount.bank, owed = Core.debtInfo(s, s.debts.find(d => d.id === 'd_estudio')).balance;
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', recId: 'r_estudio', account: 'bank', amount: 220000, date: '2026-11-15', inBalance: true }));
+  assert.strictEqual(Core.totals(s).byAccount.bank, before);
+  assert.strictEqual(Core.debtInfo(s, s.debts.find(d => d.id === 'd_estudio')).balance, owed);
+  assert.strictEqual(Core.obligations(s, '2026-12-02').find(o => o.rec.id === 'r_estudio').status, 'paid');
+  assert.strictEqual(Core.cycleSummary(s, '2026-12-02').spent, 220000);
+  assert.ok(Core.exportCSV(s).includes('ya descontado'));
+});
+t('asistente: cada bolsillo queda en su cuenta', () => {
+  const s = Core.applySetup(Seed.create(), { pockets: [{ name: 'A', amount: 1, parent: 'nequi' }, { name: 'B', amount: 2 }] }, '2026-12-01');
+  assert.deepStrictEqual(s.accounts.filter(a => a.kind === 'pocket').map(a => a.parent), ['nequi', 'bank']);
+});
 console.log(`\n${n} pruebas OK`);
