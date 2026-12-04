@@ -116,12 +116,69 @@
     return { total: round2(total), available: round2(available), byKind, byAccount: b };
   }
   const accName = (s, id) => (act(s.accounts).concat(s.accounts || []).find(a => a.id === id) || {}).name || id;
+  // ---------- categorías y sus detalles ----------
+  // Un "detalle" es una categoría con `parent` (Tinto dentro de Gasto hormiga). Hay un solo nivel.
+  const shortCat = name => String(name || '').replace(/\s*\(.*\)$/, '');
+  const catById = (s, id) => (s.categories || []).find(c => c.id === id);
+  // Categoría principal de una categoría o de un detalle. Si el padre ya no existe, el detalle queda suelto.
+  function rootCat(s, id) {
+    const c = catById(s, id); if (!c || !c.parent) return c;
+    const p = catById(s, c.parent);
+    return p && !p.deleted && !p.parent ? p : c;
+  }
+  const details = (s, id) => act(s.categories).filter(c => c.parent === id && c.id !== id && rootCat(s, c.id) !== c);
+  // Categorías de un grupo con sus detalles a continuación: [{ c, parent }]
+  function catTree(s, group) {
+    const out = [];
+    for (const c of act(s.categories)) if (c.group === group && rootCat(s, c.id) === c) {
+      out.push({ c, parent: null });
+      for (const d of details(s, c.id)) out.push({ c: d, parent: c });
+    }
+    return out;
+  }
+  function catLabel(s, id) {
+    const c = catById(s, id); if (!c) return id || '—';
+    const r = rootCat(s, id);
+    return r === c ? c.name : shortCat(r.name) + ' › ' + c.name;
+  }
+  // Reparto de unos gastos entre los detalles de su categoría (id '' = anotado sin detalle, siempre al final).
+  function breakdown(s, txs) {
+    const m = new Map();
+    for (const t of txs) {
+      const r = rootCat(s, t.cat), id = r && r.id !== t.cat ? t.cat : '';
+      const row = m.get(id) || m.set(id, { id, name: id ? catById(s, id).name : 'Sin detalle', amount: 0, count: 0 }).get(id);
+      row.amount = round2(row.amount + t.amount); row.count++;
+    }
+    return [...m.values()].sort((a, b) => (!a.id - !b.id) || b.amount - a.amount);
+  }
+  // Guarda una categoría o detalle. El detalle toma el grupo de su padre, y los detalles siguen al padre si cambia de grupo.
+  function saveCategory(state, cat) {
+    const n = Object.assign({}, cat, { updated: Date.now() });
+    const p = n.parent && n.parent !== n.id ? catById(state, n.parent) : null;
+    if (p && !p.deleted && !p.parent && !details(state, n.id).length) n.group = p.group;
+    else delete n.parent;
+    const i = state.categories.findIndex(x => x.id === n.id);
+    if (i >= 0) state.categories[i] = n; else state.categories.push(n);
+    for (const d of details(state, n.id)) if (d.group !== n.group) { d.group = n.group; d.updated = Date.now(); }
+    return n;
+  }
+  // Cambia la categoría de varios gastos ya guardados. Devuelve cómo estaban, para poder deshacer.
+  function reclassify(state, ids, catId) {
+    const c = catById(state, catId); if (!c || c.deleted) return [];
+    const group = rootCat(state, catId).group, want = new Set(ids), before = [];
+    for (const t of live(state)) if (want.has(t.id) && t.type === 'expense' && t.cat !== catId) {
+      before.push({ id: t.id, cat: t.cat, group: t.group });
+      Object.assign(t, { cat: catId, group, updated: Date.now() });
+    }
+    return before;
+  }
+
   function catName(s, t) {
     if (t.type === 'debt') return ((s.debts || []).find(d => d.id === t.debtId) || {}).name || 'Deuda';
     if (t.type === 'income') return t.cat || 'Ingreso';
     if (t.type === 'transfer') return 'Transferencia';
     if (t.type === 'adjust') return 'Ajuste de cuadre';
-    return ((s.categories || []).find(c => c.id === t.cat) || {}).name || t.cat || '—';
+    return catLabel(s, t.cat);
   }
 
   // ---------- deudas ----------
@@ -198,7 +255,7 @@
       if (state.setupDate && cy.start <= state.setupDate) continue; // ciclo parcial o previo a la app
       const tx = live(state).filter(t => t.type === 'expense' && t.date >= cy.start && t.date <= cy.end);
       if (!tx.length) continue; n++;
-      for (const t of tx) { const k = t.group + '|' + t.cat; sums[k] = (sums[k] || 0) + t.amount; }
+      for (const t of tx) { const k = spendKey(state, t); sums[k] = (sums[k] || 0) + t.amount; }
     }
     const out = {}; if (n) for (const k of Object.keys(sums)) out[k] = Math.round(sums[k] / n);
     return out;
@@ -209,12 +266,12 @@
     const income = sum(txs.filter(t => t.type === 'income'), t => t.amount);
     const spentBy = {}; let spent = 0;
     for (const t of txs) {
-      if (t.type === 'expense') { const k = t.group + '|' + t.cat; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
-      else if (t.type === 'debt') { const k = 'debt|' + t.debtId; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
+      if (isSpend(t)) { const k = spendKey(state, t); spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
     }
     spent = round2(spent); for (const k of Object.keys(spentBy)) spentBy[k] = round2(spentBy[k]);
     const rows = []; const seen = new Set(); const avgs = catAverages(state, today);
     for (const c of act(state.categories)) {
+      if (rootCat(state, c.id) !== c) continue;
       const key = c.group + '|' + c.id; seen.add(key);
       const auto = !!c.variable && c.useAvg !== false && avgs[key] > 0;
       rows.push({ key, group: c.group, name: c.name, budget: auto ? avgs[key] : (c.budget || 0), auto, avg: avgs[key] || 0, spent: spentBy[key] || 0, variable: !!c.variable });
@@ -310,12 +367,11 @@
       return `Excedente proyectado del ciclo: ${money(surplus)} sobre tu meta. Método Avalancha: abónalo a ${av.d.name}${av.d.rate != null ? ` (tasa ${av.d.rate}% EA)` : ''}, la deuda de mayor prioridad.`;
     }
     const since = addDays(today, -6);
-    const small = live(state).filter(t => t.type === 'expense' && !t.recId && t.date >= since && t.amount <= 30000);
+    const small = live(state).filter(t => t.type === 'expense' && !t.recId && t.date >= since && (rootCat(state, t.cat) || {}).id === 'hormiga');
     if (small.length >= 3) {
       const tot = sum(small, t => t.amount);
-      const by = {}; small.forEach(t => { const n = catName(state, t); by[n] = (by[n] || 0) + t.amount; });
-      const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
-      return `Gasto hormiga de 7 días: ${money(tot)} en ${small.length} compras (mayor: ${top[0]} ${money(top[1])}). Un tope de ${money(Math.round(tot / 7 * 0.8 / 1000) * 1000)}/día lo reduciría 20%.`;
+      const top = breakdown(state, small).find(r => r.id);
+      return `Gasto hormiga de 7 días: ${money(tot)} en ${small.length} compras${top ? ` (lo que más: ${top.name} ${money(top.amount)})` : ''}. Un tope de ${money(Math.round(tot / 7 * 0.8 / 1000) * 1000)}/día lo reduciría 20%.`;
     }
     if (!live(state).some(t => t.date === today)) return 'Aún no registras movimientos hoy. Un minuto ahora evita descuadres después.';
     if (al.length) return 'Empieza por lo marcado en rojo arriba: es lo más urgente de hoy.';
@@ -364,8 +420,8 @@
   // Categorías de gasto: primero las más usadas en los últimos 60 días; en empate, las variables (gasto diario).
   function quickCats(state, today) {
     const since = addDays(today, -59), uses = {};
-    for (const t of live(state)) if (t.type === 'expense' && t.date >= since) uses[t.cat] = (uses[t.cat] || 0) + 1;
-    return act(state.categories).filter(c => c.group !== 'debt')
+    for (const t of live(state)) if (t.type === 'expense' && t.date >= since) { const id = (rootCat(state, t.cat) || {}).id || t.cat; uses[id] = (uses[id] || 0) + 1; }
+    return act(state.categories).filter(c => c.group !== 'debt' && rootCat(state, c.id) === c)
       .map((c, i) => ({ c, i })).sort((a, b) => ((uses[b.c.id] || 0) - (uses[a.c.id] || 0)) || (!!b.c.variable - !!a.c.variable) || (a.i - b.i)).map(x => x.c);
   }
 
@@ -381,7 +437,7 @@
       const income = sum(tx.filter(t => t.type === 'income'), t => t.amount);
       const spent = sum(tx.filter(isSpend), t => t.amount);
       const cats = {};
-      tx.filter(isSpend).forEach(t => { const n = catName(state, t); cats[n] = (cats[n] || 0) + t.amount; });
+      tx.filter(isSpend).forEach(t => { const n = spendName(state, t); cats[n] = (cats[n] || 0) + t.amount; });
       out.unshift({ start: cy.start, end: cy.end, income, spent, net: income - spent,
         current: !out.length, partial: !!(state.setupDate && state.setupDate > cy.start && state.setupDate <= cy.end),
         byCat: Object.keys(cats).map(name => ({ name, amount: cats[name] })).sort((a, b) => b.amount - a.amount) });
@@ -405,7 +461,16 @@
   }
 
   // ---------- en qué se va ----------
-  const spendKey = t => t.type === 'debt' ? 'debt|' + t.debtId : t.group + '|' + t.cat;
+  // Cada gasto se agrupa en su categoría principal (la de hoy, aunque se haya movido de grupo).
+  function spendKey(state, t) {
+    if (t.type === 'debt') return 'debt|' + t.debtId;
+    const r = rootCat(state, t.cat);
+    return r ? r.group + '|' + r.id : t.group + '|' + t.cat;
+  }
+  function spendName(state, t) {
+    const r = t.type === 'debt' ? null : rootCat(state, t.cat);
+    return r ? r.name : catName(state, t);
+  }
   /* Gasto por categoría de un ciclo (el actual si no se indica `start`) frente al anterior.
      El ciclo en curso se compara con los mismos primeros días del anterior, no con el ciclo completo. */
   function spending(state, today, start) {
@@ -420,12 +485,17 @@
     const comparable = between(prev.start, prev.end).length > 0;
     const rows = new Map();
     for (const t of between(cy.start, cy.end)) {
-      const key = spendKey(t);
-      const r = rows.get(key) || rows.set(key, { key, group: t.type === 'debt' ? 'debt' : t.group, name: catName(state, t), amount: 0, count: 0, prev: 0 }).get(key);
-      r.amount = round2(r.amount + t.amount); r.count++;
+      const key = spendKey(state, t);
+      const r = rows.get(key) || rows.set(key, { key, group: key.split('|')[0], name: spendName(state, t), amount: 0, count: 0, prev: 0, txs: [] }).get(key);
+      r.amount = round2(r.amount + t.amount); r.count++; r.txs.push(t);
     }
     const before = comparable ? between(prev.start, cut) : [];
-    for (const t of before) { const r = rows.get(spendKey(t)); if (r) r.prev = round2(r.prev + t.amount); }
+    for (const r of rows.values()) {
+      const parts = r.group === 'debt' ? [] : breakdown(state, r.txs);
+      r.subs = parts.some(p => p.id) ? parts : [];
+      delete r.txs;
+    }
+    for (const t of before) { const r = rows.get(spendKey(state, t)); if (r) r.prev = round2(r.prev + t.amount); }
     const list = [...rows.values()].sort((a, b) => b.amount - a.amount);
     const rise = comparable ? list.filter(r => r.amount > r.prev).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0] || null : null;
     return { cycle: cy, prevCycle: prev, current, day, rows: list, rise,
@@ -766,6 +836,8 @@
       L.push(mdTable(['Grupo', 'Categoría', 'Gastado', 'Ciclo anterior (mismos días)'], sp.rows.map(r => [GROUPS[r.group], r.name, money(r.amount), sp.prevTotal == null ? 'sin dato' : money(r.prev)])), '');
       L.push(mdTable(['Grupo', 'Gastado'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].spent)])), '');
     }
+    const det = spending(state, today).rows.flatMap(r => r.subs.map(x => [r.name, x.name, money(x.amount), x.count]));
+    if (det.length) L.push('## Detalle dentro de las categorías', mdTable(['Categoría', 'Detalle', 'Gastado', 'Veces'], det), '');
     L.push('## Obligaciones del ciclo');
     L.push(mdTable(['Concepto', 'Vence', 'Monto', 'Estado'], obligations(state, today).map(o => [o.rec.name, o.due, money(o.amount), { paid: 'pagado', overdue: 'VENCIDO', soon: 'próximo', pending: 'pendiente' }[o.status]])), '');
     L.push('## Deudas (orden Avalancha)');
@@ -799,11 +871,11 @@
   }
   function exportFixedCSV(state, sep) {
     const head = ['nombre', 'monto', 'dia_vencimiento', 'cuenta', 'tipo', 'categoria', 'activo'];
-    const rows = act(state.recurring).map(r => [r.name, r.amount, r.day, accName(state, r.account), r.debtId ? 'pago deuda' : 'gasto fijo', r.debtId ? ((state.debts || []).find(d => d.id === r.debtId) || {}).name : ((state.categories || []).find(c => c.id === r.cat) || {}).name, r.active === false ? 'no' : 'si']);
+    const rows = act(state.recurring).map(r => [r.name, r.amount, r.day, accName(state, r.account), r.debtId ? 'pago deuda' : 'gasto fijo', r.debtId ? ((state.debts || []).find(d => d.id === r.debtId) || {}).name : catLabel(state, r.cat), r.active === false ? 'no' : 'si']);
     return csvOut([head].concat(rows), sep || ',');
   }
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree, simulable, simulate };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree, simulable, simulate };
 });

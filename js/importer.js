@@ -13,7 +13,7 @@ const Importer = (() => {
       const S = app.state(), group = (label, opts) => opts.length ? `<optgroup label="${label}">${opts.map(o => opt(o[0], o[1], c.what)).join('')}</optgroup>` : '';
       if (c.value > 0) return group('Ingreso', C.INCOME_SOURCES.map(s => ['i|' + s, s]));
       return group('Pago fijo', C.act(S.recurring).filter(r => r.active !== false).map(r => ['r|' + r.id, r.name])) +
-        group('Gasto', C.act(S.categories).filter(k => k.group !== 'debt').map(k => ['e|' + k.group + '|' + k.id, k.name])) +
+        group('Gasto', ['surv', 'life', 'edu'].flatMap(g => C.catTree(S, g).map(x => ['e|' + g + '|' + x.c.id, C.catLabel(S, x.c.id)]))) +
         group('Pago de deuda', C.act(S.debts).filter(d => d.active !== false).map(d => ['d|' + d.id, d.name])) +
         group('Pasar a otra cuenta', accounts().filter(a => a.id !== c.account).map(a => ['t|' + a.id, a.name]));
     }

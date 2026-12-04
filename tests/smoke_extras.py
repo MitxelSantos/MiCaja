@@ -96,6 +96,11 @@ def create(page, kind):
     page.click(f".cfg [data-act=cfgAdd][data-k={kind}]")
 
 
+def saved(page):
+    """Espera a que lo último quede escrito: recargar en el mismo instante puede ganarle al guardado."""
+    page.wait_for_function("async () => (await Store.load()).updated === window.__app.S.updated")
+
+
 def close_sheet(page):
     page.click("#sheet [data-act=closeSheet].x")
 
@@ -389,6 +394,7 @@ def test_respaldo_con_fotos(p, browsers, url):
     setup(page)
     page.click("#tabbar [data-act=new]")
     page.fill(".amountin", "70000")
+    page.click("[data-act=pickCat][data-v=mercado]")
     page.set_input_files("#rfile", files=[{"name": "r.png", "mimeType": "image/png", "buffer": png}])
     expect(page.locator("#rthumb img")).to_be_visible()
     page.click("[data-act=txSave]")
@@ -580,6 +586,7 @@ def test_ojo_oculta_los_montos(p, browsers, url):
     close_sheet(page)
     spend(page, 5000)
     assert not money.search(page.locator("#toast").inner_text())
+    saved(page)
     page.reload()  # se recuerda al volver a abrir
     expect(page.locator(".hero .big")).to_have_text("$ ••••")
     page.click("[data-act=toggleHide]")
@@ -1035,6 +1042,129 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+def test_detalles_y_clasificar_varios(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+
+    # un gasto nuevo no trae categoría marcada, y sin elegirla no se guarda
+    page.click("#tabbar [data-t=home]")
+    page.click("#tabbar [data-act=new]")
+    expect(page.locator("[data-act=pickCat].on")).to_have_count(0)
+    page.fill(".amountin", "1500")
+    page.click("[data-act=txSave]")
+    expect(page.locator("#toast")).to_contain_text("Elige la categoría")
+    assert state(page)["tx"] == []
+    close_sheet(page)
+
+    # lo guardado antes de crear detalles
+    spend(page, 1500)
+    spend(page, 4000)
+    spend(page, 9000)
+
+    # los detalles se crean en Configurar → Categorías, dentro de Gasto hormiga
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=cfgList][data-k=cat]")
+    for name in ("Tinto", "Fruta"):
+        page.click("[data-act=newSub]")
+        expect(page.locator("#gform [name=parent]")).to_have_value("hormiga")
+        expect(page.locator("#gform [name=group]")).to_be_hidden()  # lo hereda de la categoría
+        page.fill("#gform [name=name]", name)
+        page.click("[data-act=formSave]")
+        expect(page.locator("#sheet .item.sub", has_text=name)).to_be_visible()
+    cats = state(page)["categories"]
+    ids = {c["name"]: c["id"] for c in cats}
+    tinto, fruta = ids["Tinto"], ids["Fruta"]
+    assert next(c for c in cats if c["id"] == tinto)["parent"] == "hormiga"
+    # una categoría con detalles no se puede eliminar sin querer
+    page.click("[data-act=editCat][data-id=hormiga]")
+    expect(page.locator("#gform [name=parent]")).to_have_count(0)
+    page.click("[data-act=formDelete]")
+    expect(page.locator("#toast")).to_contain_text("Tiene detalles")
+    close_sheet(page)
+
+    # al registrar: se elige la categoría y, si se quiere, el detalle
+    page.click("#tabbar [data-act=new]")
+    expect(page.locator(f"[data-act=pickCat][data-v='{tinto}']")).to_have_count(0)
+    expect(page.locator("[data-act=pickSub]")).to_have_count(0)
+    page.fill(".amountin", "2000")
+    page.click("[data-act=pickCat][data-v=hormiga]")
+    expect(page.locator("[data-act=pickSub]")).to_have_text(["Tinto", "Fruta"])
+    page.click(f"[data-act=pickSub][data-v='{tinto}']")
+    page.click(f"[data-act=pickSub][data-v='{tinto}']")  # tocar otra vez lo quita
+    expect(page.locator("[data-act=pickSub].on")).to_have_count(0)
+    page.click(f"[data-act=pickSub][data-v='{tinto}']")
+    expect(page.locator("[data-act=pickCat][data-v=hormiga]")).to_have_class(re.compile(r"\bon\b"))
+    page.click("[data-act=txSave]")
+    assert state(page)["tx"][-1]["cat"] == tinto
+
+    # un favorito puede apuntar a un detalle; uno nuevo pide categoría
+    page.click("#tabbar [data-t=more]")
+    page.click("[data-act=cfgAdd][data-k=fav]")
+    page.fill("#gform [name=label]", "Fruta")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#toast")).to_contain_text("Elige la categoría")
+    page.fill("#gform [name=amount]", "3000")
+    page.select_option("#gform [name=catKey]", "life|" + fruta)
+    page.click("[data-act=formSave]")
+    close_sheet(page)
+    page.click("#tabbar [data-act=new]")
+    page.locator("#sheet [data-act=fav]", has_text="Fruta").click()
+    expect(page.locator("#sheet")).to_have_count(0)
+    last = state(page)["tx"][-1]
+    assert (last["cat"], last["group"], last["amount"]) == (fruta, "life", 3000), last
+
+    # En qué se va: un solo total, y al tocarlo el reparto
+    page.click("#tabbar [data-t=mov]")
+    expect(page.locator(".hbar")).to_have_count(1)
+    expect(page.locator(".hbar b")).to_have_text("$19.500")
+    page.click(".hbar")
+    expect(page.locator(".subrow")).to_have_count(4)
+    expect(page.locator(".subrow b")).to_have_text(["$19.500", "$3.000", "$2.000", "$14.500"])
+    page.locator(".subrow", has_text="Sin detalle").click()
+    expect(page.locator("#mvres .item")).to_have_count(3)
+
+    # clasificar varios de una vez, y deshacer
+    page.click("[data-act=selStart]")
+    page.click("[data-act=selMove]")
+    expect(page.locator("#toast")).to_contain_text("Marca al menos uno")
+    page.locator("#mvres .item", has_text="$1.500").click()
+    page.locator("#mvres .item", has_text="$4.000").click()
+    expect(page.locator(".movebar b")).to_have_text("2")
+    expect(page.locator("#sheet")).to_have_count(0)  # tocar marca, no abre el movimiento
+    page.select_option("#mvto", tinto)
+    expect(page.locator(".movebar")).to_be_in_viewport()
+    page.click("[data-act=selMove]")
+    expect(page.locator("#toast")).to_contain_text("2 movidos a Gasto hormiga › Tinto")
+    expect(page.locator("#mvres .item")).to_have_count(1)
+    assert sorted(t["amount"] for t in state(page)["tx"] if t["cat"] == tinto) == [1500, 2000, 4000]
+    page.click("[data-act=toastAct]")
+    assert sorted(t["amount"] for t in state(page)["tx"] if t["cat"] == tinto) == [2000]
+
+    # lo que cayó en hormiga sin serlo se pasa a otra categoría, buscando y marcando todo
+    page.click("[data-act=selStart]")
+    page.fill("#mvq", "9.000")
+    expect(page.locator("#mvres .item")).to_have_count(1)
+    page.click("[data-act=selAll]")
+    page.select_option("#mvto", "mercado")
+    page.click("[data-act=selMove]")
+    moved = next(t for t in state(page)["tx"] if t["amount"] == 9000)
+    assert (moved["cat"], moved["group"]) == ("mercado", "surv"), moved
+    page.fill("#mvq", "")
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0, f"la pantalla se sale {overflow}px"
+
+    # y queda guardado
+    saved(page)
+    page.reload()
+    page.wait_for_function("() => window.MC_BOOTED")
+    assert next(t for t in state(page)["tx"] if t["amount"] == 9000)["cat"] == "mercado"
+    assert not errors, errors
+    ctx.close()
+
+
+TESTS = [test_detalles_y_clasificar_varios, test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

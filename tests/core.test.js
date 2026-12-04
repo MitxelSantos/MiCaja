@@ -503,4 +503,98 @@ t('importar: lo anotado sin centavos no se duplica con un extracto que sí los t
   const r = Core.importCandidates(s, [['01/12/2026', 'Compra', '-12.500,40'], ['02/12/2026', 'Otra', '-3.000,75']], map, 'bank', '2026-12-04');
   assert.deepStrictEqual(r.map(c => [c.amount, c.include]), [[12500.4, false], [3000.75, true]]);
 });
+// ---------- detalles dentro de una categoría ----------
+function conDetalles() {
+  const s = base();
+  Core.saveCategory(s, { id: 'c_tinto', parent: 'hormiga', name: 'Tinto' });
+  Core.saveCategory(s, { id: 'c_fruta', parent: 'hormiga', name: 'Fruta' });
+  return s;
+}
+const gasto = (cat, amount, extra) => tx(Object.assign({ type: 'expense', account: 'cash', group: 'life', cat, amount }, extra));
+const cat = (s, id) => s.categories.find(c => c.id === id);
+
+t('detalles: toman el grupo del padre, son de un solo nivel y lo siguen si cambia de grupo', () => {
+  const s = conDetalles();
+  assert.strictEqual(cat(s, 'c_tinto').group, 'life');
+  assert.deepStrictEqual(Core.details(s, 'hormiga').map(c => c.id), ['c_tinto', 'c_fruta']);
+  assert.strictEqual(Core.saveCategory(s, { id: 'c_x', parent: 'c_tinto', name: 'X', group: 'life' }).parent, undefined, 'no hay detalle de un detalle');
+  assert.strictEqual(Core.saveCategory(s, Object.assign({}, cat(s, 'hormiga'), { parent: 'salud' })).parent, undefined, 'una categoría con detalles no puede volverse detalle');
+  Core.saveCategory(s, Object.assign({}, cat(s, 'hormiga'), { group: 'surv' }));
+  assert.deepStrictEqual([cat(s, 'c_tinto').group, cat(s, 'c_fruta').group], ['surv', 'surv']);
+  assert.deepStrictEqual(Core.catTree(s, 'surv').filter(x => x.parent).map(x => x.c.id), ['c_tinto', 'c_fruta']);
+});
+t('detalles: el nombre muestra la categoría y el detalle; sin padre, queda suelto', () => {
+  const s = conDetalles();
+  assert.strictEqual(Core.catName(s, gasto('c_tinto', 1)), 'Gasto hormiga › Tinto');
+  assert.strictEqual(Core.catName(s, gasto('hormiga', 1)), 'Gasto hormiga (antojos, tinto…)');
+  cat(s, 'hormiga').deleted = true;
+  assert.strictEqual(Core.catName(s, gasto('c_tinto', 1)), 'Tinto');
+  assert.strictEqual(Core.rootCat(s, 'c_tinto').id, 'c_tinto');
+});
+t('detalles: el total sigue en la categoría y se reparte, con lo viejo como "Sin detalle"', () => {
+  const s = conDetalles();
+  s.tx.push(gasto('hormiga', 5000), gasto('c_tinto', 1500), gasto('c_tinto', 1500.5), gasto('c_fruta', 4000), gasto('salud', 100));
+  const sp = Core.spending(s, '2026-12-02');
+  const h = sp.rows.find(r => r.key === 'life|hormiga');
+  assert.deepStrictEqual([h.name, h.amount, h.count], ['Gasto hormiga (antojos, tinto…)', 12000.5, 4]);
+  assert.deepStrictEqual(h.subs.map(x => [x.name, x.amount, x.count]), [['Fruta', 4000, 1], ['Tinto', 3000.5, 2], ['Sin detalle', 5000, 1]]);
+  assert.deepStrictEqual(sp.rows.find(r => r.key === 'life|salud').subs, []);
+  assert.strictEqual(sp.rows.length, 2);
+  const rows = Core.cycleSummary(s, '2026-12-02').rows;
+  assert.strictEqual(rows.find(r => r.key === 'life|hormiga').spent, 12000.5);
+  assert.ok(!rows.some(r => r.key === 'life|c_tinto'));
+  assert.ok(Core.history(s, '2026-12-02').pop().byCat.some(c => c.name === 'Gasto hormiga (antojos, tinto…)' && c.amount === 12000.5));
+});
+t('detalles: un detalle borrado conserva su historial dentro de la categoría', () => {
+  const s = conDetalles();
+  s.tx.push(gasto('c_tinto', 1500));
+  cat(s, 'c_tinto').deleted = true;
+  const h = Core.spending(s, '2026-12-02').rows[0];
+  assert.deepStrictEqual([h.key, h.subs[0].name], ['life|hormiga', 'Tinto']);
+});
+t('categoría movida de grupo: sus gastos anteriores la siguen', () => {
+  const s = base();
+  s.tx.push(gasto('salud', 700));
+  cat(s, 'salud').group = 'surv';
+  assert.deepStrictEqual(Core.spending(s, '2026-12-02').rows.map(r => r.key), ['surv|salud']);
+  assert.ok(!Core.cycleSummary(s, '2026-12-02').rows.some(r => r.name === '(categoría eliminada)'));
+});
+t('registro rápido: no ofrece los detalles y cuenta su uso en la categoría', () => {
+  const s = conDetalles();
+  for (let i = 0; i < 3; i++) s.tx.push(gasto('c_tinto', 1));
+  const ids = Core.quickCats(s, '2026-12-02').map(c => c.id);
+  assert.strictEqual(ids[0], 'hormiga');
+  assert.ok(!ids.includes('c_tinto'));
+});
+t('consejo de gasto hormiga: solo cuenta esa categoría y dice en qué detalle se va más', () => {
+  const s = conDetalles();
+  s.recurring = []; s.debts = [];
+  s.tx.push(gasto('c_tinto', 2000), gasto('c_tinto', 2000), gasto('c_fruta', 3000), gasto('transporte', 8000), gasto('mercado', 9000));
+  const msg = Core.suggestion(s, '2026-12-02', true);
+  assert.ok(msg.includes('$7.000 en 3 compras (lo que más: Tinto $4.000)'), msg);
+  s.tx.splice(0, 3);
+  assert.ok(!Core.suggestion(s, '2026-12-02', true).includes('hormiga'), 'transporte y mercado no son gasto hormiga');
+});
+t('reclasificar varios gastos y poder deshacer', () => {
+  const s = conDetalles();
+  const a = gasto('hormiga', 1500, { updated: 1 }), b = gasto('hormiga', 20000, { updated: 1 }), c = tx({ type: 'income', account: 'bank', amount: 5, cat: 'Salario' });
+  s.tx.push(a, b, c);
+  const before = Core.reclassify(s, [a.id, c.id], 'c_tinto');
+  assert.deepStrictEqual(before, [{ id: a.id, cat: 'hormiga', group: 'life' }]);
+  assert.deepStrictEqual([a.cat, a.group, b.cat, c.cat], ['c_tinto', 'life', 'hormiga', 'Salario']);
+  assert.ok(a.updated > 1, 'la fecha de cambio sube para que la sincronización lo respete');
+  Core.reclassify(s, [b.id], 'mercado');
+  assert.deepStrictEqual([b.cat, b.group], ['mercado', 'surv']);
+  assert.deepStrictEqual(Core.reclassify(s, [a.id], 'no_existe'), []);
+});
+t('detalles: viajan en la sincronización y salen en las exportaciones', () => {
+  const s = conDetalles();
+  const merged = Core.mergeStates(base(), JSON.parse(JSON.stringify(s)));
+  assert.strictEqual(merged.categories.find(c => c.id === 'c_tinto').parent, 'hormiga');
+  s.tx.push(gasto('c_tinto', 1500));
+  assert.ok(Core.exportCSV(s).includes('"Gasto hormiga › Tinto"'));
+  const md = Core.exportSummary(s, '2026-12-02');
+  assert.ok(md.includes('## Detalle dentro de las categorías') && md.includes('| Gasto hormiga (antojos, tinto…) | Tinto | $1.500 | 1 |'), md);
+});
+
 console.log(`\n${n} pruebas OK`);

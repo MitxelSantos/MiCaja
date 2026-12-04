@@ -88,6 +88,16 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - Toca una categoría para ver sus movimientos. Toca una barra de “Ciclo a ciclo” para ver uno anterior.
 - Por ahora no hay presupuestos por categoría: primero se registra para conocer tus gastos.
 
+## Detalles dentro de una categoría (tinto, fruta, snacks…)
+
+- **Crear:** Configurar → Categorías → **＋ Detalle**. Escribe el nombre y elige dentro de qué categoría va (viene Gasto hormiga).
+- **Registrar:** en **＋** toca la categoría y, si quieres, el detalle. El detalle es opcional. Ningún gasto nuevo trae categoría marcada: hay que elegirla.
+- **Favorito de un toque:** Configurar → Favoritos, y en Categoría elige el detalle (aparece con ↳). Con monto fijo se guarda al tocarlo.
+- **Ver:** Movimientos → En qué se va muestra el total de la categoría; al tocarla sale cuánto fue en cada detalle y lo que quedó "Sin detalle".
+- **Clasificar lo ya guardado:** en esa misma pantalla, **Clasificar varios** → marca los movimientos (o busca una nota y usa Marcar todos) → elige a dónde → **Mover**. Sirve también para pasar a otra categoría lo que no era gasto hormiga. El aviso trae **Deshacer**. Si faltan movimientos viejos, toca **Todas las fechas**.
+- **Convertir** una categoría que ya tenías (por ejemplo "Tinto") en detalle: tócala en Categorías y cambia "Es un detalle de". Sus gastos pasan a contar dentro de la principal.
+- Un teléfono con la versión anterior no pierde nada, pero ve cada detalle como una categoría aparte.
+
 ## Si te alcanza (Plan)
 - **Libre** = lo disponible hoy menos los pagos fijos pendientes del ciclo. Lo que ya está apartado en un bolsillo para un pago no se descuenta otra vez.
 - No suma ingresos que todavía no llegan. Sin salario registrado, calcula hasta fin de mes.

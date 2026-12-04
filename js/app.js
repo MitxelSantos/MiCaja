@@ -132,15 +132,18 @@
   const defAcc = () => (accs().find(a => a.id === 'bank') || accs()[0] || {}).id;
   const shortName = a => a.name.split(' + ')[0].replace(/^Bolsillo /, '');
   const accOpts = sel => accs().map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.icon)} ${esc(a.name)}</option>`).join('');
-  const catsOf = g => C.act(S.categories).filter(c => c.group === g);
+  const catsOf = g => C.catTree(S, g).filter(x => !x.parent).map(x => x.c); // sin los detalles
+  const catKey = id => { const r = id && C.rootCat(S, id); return r ? r.group + '|' + id : ''; };
   const activeDebts = () => C.act(S.debts).filter(d => d.active !== false);
-  const allCatOpts = sel => ['surv', 'life', 'edu'].map(g => ({ g: C.GROUPS[g], opts: catsOf(g).map(c => ({ v: g + '|' + c.id, l: c.name })) }));
+  const allCatOpts = () => ['surv', 'life', 'edu'].map(g => ({ g: C.GROUPS[g], opts: C.catTree(S, g).map(x => ({ v: g + '|' + x.c.id, l: (x.parent ? '↳ ' : '') + x.c.name })) }));
   function txIcon(t) { return t.type === 'income' ? '💰' : t.type === 'transfer' ? '🔁' : t.type === 'debt' ? '💳' : t.type === 'adjust' ? '⚖️' : (GICON[t.group] || '🧾'); }
-  function txRow(t) {
+  // sel: conjunto de marcados cuando se está clasificando varios a la vez
+  function txRow(t, sel) {
+    const picking = sel instanceof Set, on = picking && sel.has(t.id);
     const sign = t.type === 'income' ? '+' : t.type === 'expense' || t.type === 'debt' ? '−' : t.type === 'adjust' ? (t.amount < 0 ? '−' : '+') : '';
     const cls = t.type === 'income' || (t.type === 'adjust' && t.amount > 0) ? 'in' : t.type === 'transfer' ? 'tr' : 'out';
     const acc = t.type === 'transfer' ? `${C.accName(S, t.account)} → ${C.accName(S, t.to)}` : C.accName(S, t.account);
-    return `<div class="item" data-act="openTx" data-id="${t.id}"><div class="ico">${txIcon(t)}</div><div class="grow"><div class="t">${esc(C.catName(S, t))}${t.receipt ? ' 📎' : ''}</div><div class="s">${esc(acc)}${t.inBalance ? ' · ya descontado' : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div class="amt ${cls}">${sign}${M(Math.abs(t.amount))}</div></div>`;
+    return `<div class="item${on ? ' picked' : ''}" data-act="${picking ? 'selTx' : 'openTx'}" data-id="${t.id}"${picking ? ` role="checkbox" aria-checked="${on}"` : ''}><div class="ico">${picking ? (on ? '✅' : '⬜') : txIcon(t)}</div><div class="grow"><div class="t">${esc(C.catName(S, t))}${t.receipt ? ' 📎' : ''}</div><div class="s">${esc(acc)}${t.inBalance ? ' · ya descontado' : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div class="amt ${cls}">${sign}${M(Math.abs(t.amount))}</div></div>`;
   }
 
   // ---------- vistas ----------
@@ -302,8 +305,23 @@
   function listResults() {
     const t = today(), cy = C.cycleOf(S, t), pv = C.cycleOf(S, C.addDays(cy.start, -1)), th = S.settings.receiptThreshold || 0;
     let list = C.live(S);
-    if (mv.cat) list = list.filter(x => (x.type === 'expense' || x.type === 'debt') && C.spendKey(x) === mv.cat.key && x.date >= mv.cat.start && x.date <= mv.cat.end);
-    else {
+    const v = mv.cat;
+    let head = '', sel = null;
+    if (v) {
+      const pool = list.filter(x => (x.type === 'expense' || x.type === 'debt') && C.spendKey(S, x) === v.key && (v.all || (x.date >= v.start && x.date <= v.end)));
+      list = pool;
+      const [group, root] = v.key.split('|');
+      if (group !== 'debt') {
+        const parts = C.breakdown(S, pool), hasSubs = parts.some(p => p.id) || C.details(S, root).length > 0;
+        if (v.sub != null && !parts.some(p => p.id === v.sub)) v.sub = null; // ya no queda nada ahí
+        if (v.sub != null) list = pool.filter(x => (x.cat === root ? '' : x.cat) === v.sub);
+        const line = (k, name, amount, count) => `<button class="subrow ${(v.sub == null ? '*' : v.sub) === k ? 'on' : ''}" data-act="catSub" data-v="${esc(k)}"><span class="grow">${esc(name)}<small>${count} ${count === 1 ? 'vez' : 'veces'}</small></span><b>${M(amount)}</b></button>`;
+        if (hasSubs && pool.length) head = `<div class="card subs">${line('*', 'Todo', C.sum(pool, x => x.amount), pool.length)}${parts.map(p => line(p.id, p.name, p.amount, p.count)).join('')}</div>`;
+        sel = v.sel;
+        if (pool.length) head += sel ? '<div class="row selbar"><button class="btn sm" data-act="selAll">Marcar todos</button><button class="btn sm ghost" data-act="selCancel">Cancelar</button></div>'
+          : '<div class="selbar"><button class="btn sm" data-act="selStart">☑ Clasificar varios</button></div>';
+      }
+    } else {
       if (mv.period === 'cycle') list = list.filter(x => x.date >= cy.start && x.date <= cy.end);
       else if (mv.period === 'prev') list = list.filter(x => x.date >= pv.start && x.date <= pv.end);
       if (mv.type === 'norec') list = list.filter(x => !x.receipt && x.account !== 'cash' && x.type !== 'adjust' && x.amount >= th);
@@ -311,14 +329,41 @@
     }
     if (mv.q) { const q = mv.q.toLowerCase(); list = list.filter(x => (C.catName(S, x) + ' ' + (x.note || '') + ' ' + x.amount + ' ' + M(x.amount) + ' ' + C.accName(S, x.account)).toLowerCase().includes(q)); }
     list.sort((a, b) => b.date.localeCompare(a.date) || (b.updated || 0) - (a.updated || 0));
+    if (v) v.shown = list.map(x => x.id);
     const days = {}; list.forEach(x => (days[x.date] = days[x.date] || []).push(x));
-    return `<div class="muted small count">${list.length} ${list.length === 1 ? 'movimiento' : 'movimientos'}</div>
-    ${Object.keys(days).length ? Object.keys(days).map(d => { const ex = C.sum(days[d].filter(x => x.type === 'expense' || x.type === 'debt'), x => x.amount); return `<div class="day"><span>${C.fdate(d)}</span><span>${ex ? '−' + M(ex) : ''}</span></div><div class="card" style="padding:4px 14px">${days[d].map(txRow).join('')}</div>`; }).join('') : '<div class="empty">No hay movimientos con este filtro.</div>'}`;
+    return `${head}<div class="muted small count">${list.length} ${list.length === 1 ? 'movimiento' : 'movimientos'}</div>
+    ${Object.keys(days).length ? Object.keys(days).map(d => { const ex = C.sum(days[d].filter(x => x.type === 'expense' || x.type === 'debt'), x => x.amount); return `<div class="day"><span>${C.fdate(d)}</span><span>${ex ? '−' + M(ex) : ''}</span></div><div class="card" style="padding:4px 14px">${days[d].map(x => txRow(x, sel)).join('')}</div>`; }).join('') : '<div class="empty">No hay movimientos con este filtro.</div>'}${sel && list.length ? moveBar() : ''}`;
+  }
+  // Barra de abajo al clasificar varios: a dónde van los marcados. Solo cuenta los que se ven.
+  const picked = () => (mv.cat.shown || []).filter(id => mv.cat.sel.has(id));
+  function moveBar() {
+    const v = mv.cat, [group, root] = v.key.split('|'), n = picked().length;
+    const opt = (id, label) => `<option value="${esc(id)}" ${v.to === id ? 'selected' : ''}>${esc(label)}</option>`;
+    const mine = C.details(S, root);
+    const here = mine.length ? `<optgroup label="Detalles de esta categoría">${mine.map(c => opt(c.id, c.name)).join('')}${opt(root, 'Sin detalle')}</optgroup>` : '';
+    const others = ['surv', 'life', 'edu'].map(g => {
+      const list = C.catTree(S, g).filter(x => x.c.id !== root && !(x.parent && x.parent.id === root));
+      return list.length ? `<optgroup label="${esc(C.GROUPS[g])}">${list.map(x => opt(x.c.id, (x.parent ? '↳ ' : '') + x.c.name)).join('')}</optgroup>` : '';
+    }).join('');
+    return `<div class="movebar card"><div class="small"><b>${n}</b> ${n === 1 ? 'marcado' : 'marcados'}${mine.length || root !== 'hormiga' ? '' : ' · para separarlos, crea detalles en Configurar → Categorías'}</div>
+      <div class="row"><select id="mvto" aria-label="Mover a">${opt('', 'Mover a…')}${here}${others}</select><button class="btn primary" data-act="selMove">Mover</button></div></div>`;
+  }
+  const redrawList = () => { const el = $('#mvres'); if (el) el.innerHTML = listResults(); };
+  function selMove() {
+    const v = mv.cat, ids = picked();
+    if (!ids.length) return toast('Marca al menos uno');
+    if (!v.to) return toast('Elige a dónde moverlos');
+    const to = v.to, before = C.reclassify(S, ids, to);
+    if (!before.length) return toast('Ya estaban ahí');
+    v.sel = null; v.to = ''; save();
+    toast(`${before.length} ${before.length === 1 ? 'movido' : 'movidos'} a ${C.shortCat(C.catLabel(S, to))}`, {
+      label: 'Deshacer', fn: () => { before.forEach(b => { const t = S.tx.find(x => x.id === b.id); if (t) Object.assign(t, { cat: b.cat, group: b.group, updated: Date.now() }); }); save(); }
+    });
   }
   function viewList() {
     const chip = (k, v, l) => `<button class="chipb ${mv[k] === v ? 'on' : ''}" data-act="mvf" data-k="${k}" data-v="${v}">${l}</button>`;
     return `<input class="search" id="mvq" placeholder="Buscar nota, categoría o monto…" value="${esc(mv.q)}">
-    ${mv.cat ? `<div class="chips"><button class="chipb on" data-act="catClear">✕ ${esc(mv.cat.name)} · ${dayLabel(mv.cat.start)} → ${dayLabel(mv.cat.end)}</button></div>`
+    ${mv.cat ? `<div class="chips wraps"><button class="chipb on" data-act="catClear">✕ ${esc(C.shortCat(mv.cat.name))} · ${mv.cat.all ? 'todo' : dayLabel(mv.cat.start) + ' → ' + dayLabel(mv.cat.end)}</button><button class="chipb" data-act="catAllDates">${mv.cat.all ? 'Solo ese periodo' : 'Todas las fechas'}</button></div>`
       : `<div class="chips">${chip('period', 'cycle', 'Este ciclo')}${chip('period', 'prev', 'Ciclo anterior')}${chip('period', 'all', 'Todo')}</div>
     <div class="chips">${chip('type', 'all', 'Todos')}${chip('type', 'expense', 'Gastos')}${chip('type', 'income', 'Ingresos')}${chip('type', 'transfer', 'Transf.')}${chip('type', 'debt', 'Deudas')}${chip('type', 'norec', '📎 Sin comprobante')}</div>`}
     <div id="mvres">${listResults()}</div>`;
@@ -472,11 +517,18 @@
     const ex = id ? S.tx.find(t => t.id === id) : null;
     if (ex && ex.type === 'adjust') return adjustView(ex);
     const open = quick && $('#txbox');
-    D = ex ? Object.assign({}, ex) : Object.assign({ type: 'expense', date: today(), account: defAcc(), amount: 0, group: 'life', cat: 'hormiga' }, preset || {});
-    if (D.type === 'expense' && !catsOf(D.group).some(c => c.id === D.cat)) D.cat = (catsOf(D.group)[0] || {}).id;
+    // Un gasto nuevo no trae categoría: se elige, para que nada caiga en una sin querer.
+    D = ex ? Object.assign({}, ex) : Object.assign({ type: 'expense', date: today(), account: defAcc(), amount: 0 }, preset || {});
+    if (!ex && D.type === 'expense') fixCat(D);
     if (!open) sheet((quick ? quickBar() : '') + '<div id="txbox"></div>');
     drawTx();
     const el = $('.amountin'); if (el && !ex && !D.amount) el.focus({ preventScroll: true });
+  }
+  // Deja la categoría solo si todavía existe, con su grupo actual.
+  function fixCat(d) {
+    const c = C.act(S.categories).find(x => x.id === d.cat);
+    if (c) d.group = C.rootCat(S, c.id).group;
+    else { d.cat = null; if (!d.group || d.group === 'debt') d.group = 'life'; }
   }
   function adjustView(t) {
     sheet(`<h2>Ajuste de cuadre</h2><div class="card">${txRow(t).replace(' data-act="openTx"', '')}<div class="muted small">${C.fdate(t.date)}</div></div>
@@ -493,10 +545,12 @@
   function catField(d) {
     const all = C.quickCats(S, today());
     let list = d._allCats ? all : all.slice(0, 8);
-    const sel = all.find(c => c.id === d.cat);
+    const root = d.cat ? C.rootCat(S, d.cat) : null;
+    const sel = root && all.find(c => c.id === root.id);
     if (sel && !list.includes(sel)) list = list.slice(0, 7).concat(sel);
-    const short = c => esc(c.name.replace(/\s*\(.*\)$/, ''));
-    return field('Categoría', pills('pickCat', list.map(c => [c.id, GICON[c.group] + ' ' + short(c)]), d.cat) + (d._allCats || all.length <= list.length ? '' : '<button type="button" class="chipb more" data-act="moreCats">Todas…</button>'));
+    const subs = sel ? C.details(S, sel.id) : [];
+    return field('Categoría', pills('pickCat', list.map(c => [c.id, GICON[c.group] + ' ' + esc(C.shortCat(c.name))]), sel && sel.id) + (d._allCats || all.length <= list.length ? '' : '<button type="button" class="chipb more" data-act="moreCats">Todas…</button>'))
+      + (subs.length ? field('Detalle (opcional)', pills('pickSub', subs.map(c => [c.id, esc(c.name)]), d.cat)) : '');
   }
   function drawTx() {
     const d = D, ed = !!d.id, has = d.receipt || d._blob;
@@ -529,7 +583,7 @@
   const pick = patch => { Object.assign(D, patch, { _warn: null }); drawTx(); };
   function setType(k) {
     D.type = k; D._warn = null;
-    if (k === 'expense') { D.group = D.group && D.group !== 'debt' ? D.group : 'life'; if (!catsOf(D.group).some(c => c.id === D.cat)) D.cat = (catsOf(D.group)[0] || {}).id; }
+    if (k === 'expense') fixCat(D);
     if (k === 'income') { D.cat = C.INCOME_SOURCES.includes(D.cat) ? D.cat : 'Salario'; if ((accs().find(a => a.id === D.account) || {}).kind === 'pocket') D.account = defAcc(); }
     if (k === 'transfer') { D.to = D.to && D.to !== D.account ? D.to : (accs().find(a => a.id !== D.account) || {}).id; }
     if (k === 'debt') { const dd = activeDebts().find(x => x.id === D.debtId) || activeDebts()[0]; D.debtId = dd && dd.id; if (!D.amount && dd) D.amount = C.debtInfo(S, dd).plan || 0; }
@@ -544,6 +598,7 @@
   async function txCommit(force) {
     const d = D; if (!d) return;
     if (!(d.amount > 0)) return toast('Escribe el monto');
+    if (d.type === 'expense' && !d.cat) return toast('Elige la categoría');
     if (d.type === 'transfer' && (!d.to || d.to === d.account)) return toast('Elige cuentas distintas');
     if (d.type === 'debt' && (!d.debtId || (!d.id && !C.act(S.debts).some(x => x.id === d.debtId)))) return toast('Elige la deuda');
     if (d.type === 'debt' && (d.interest || 0) > d.amount) return toast('Los intereses superan el pago');
@@ -569,8 +624,8 @@
   }
   function quickFav(f) {
     const base = { type: f.type, account: f.account, group: f.group, cat: f.cat, debtId: f.debtId, to: f.to, amount: f.amount || 0, note: '' };
-    if (f.type === 'expense' && f.amount > 0) {
-      const t = { id: C.uid(), type: 'expense', date: today(), amount: f.amount, account: f.account, group: f.group, cat: f.cat, note: '', updated: Date.now() };
+    if (f.type === 'expense' && f.amount > 0 && C.act(S.categories).some(c => c.id === f.cat)) {
+      const t = { id: C.uid(), type: 'expense', date: today(), amount: f.amount, account: f.account, group: C.rootCat(S, f.cat).group, cat: f.cat, note: '', updated: Date.now() };
       const imp = C.impactOf(S, t, today());
       if (!imp.alerts.length) { closeSheet(); S.tx.push(t); save(); return toast(`${f.emoji} ${f.label} ${M(f.amount)} · ${C.accName(S, f.account)} ${M(C.totals(S).byAccount[f.account])}`, { label: 'Deshacer', fn: () => { t.deleted = true; t.updated = Date.now(); save(); } }); }
       openTx(null, base, true); D._warn = imp; drawTx(); return;
@@ -613,7 +668,7 @@
   // ---------- formularios concretos ----------
   function editRec(id, after) {
     const r = id ? S.recurring.find(x => x.id === id) : null;
-    const v = r ? Object.assign({}, r, { kind: r.debtId ? 'debt' : 'expense', catKey: r.group ? r.group + '|' + r.cat : '' }) : { kind: 'expense', day: 15, account: defAcc(), active: true, catKey: 'surv|' + ((catsOf('surv')[0] || {}).id) };
+    const v = r ? Object.assign({}, r, { kind: r.debtId ? 'debt' : 'expense', catKey: catKey(r.cat) }) : { kind: 'expense', day: 15, account: defAcc(), active: true, catKey: 'surv|' + ((catsOf('surv')[0] || {}).id) };
     form({
       title: r ? 'Editar fijo' : 'Nuevo gasto fijo', values: v, after,
       fields: [
@@ -677,7 +732,7 @@
   }
   function editFav(id) {
     const f = id ? S.favorites.find(x => x.id === id) : null;
-    const v = f ? Object.assign({}, f, { catKey: f.group ? f.group + '|' + f.cat : '' }) : { emoji: '⭐', type: 'expense', account: defAcc(), catKey: 'life|hormiga' };
+    const v = f ? Object.assign({}, f, { catKey: catKey(f.cat) }) : { emoji: '⭐', type: 'expense', account: defAcc(), catKey: '' };
     form({
       title: f ? 'Editar favorito' : 'Nuevo favorito', values: v, after: favManage,
       fields: [
@@ -686,11 +741,12 @@
         { k: 'amount', label: 'Monto fijo (opcional)', type: 'money', hint: 'Vacío = te pregunta el monto cada vez.' },
         { k: 'account', label: 'Cuenta (sale de)', type: 'select', options: accs().map(a => ({ v: a.id, l: (a.icon || '') + ' ' + a.name })) },
         { k: 'to', label: 'Cuenta destino', type: 'select', options: accs().map(a => ({ v: a.id, l: (a.icon || '') + ' ' + a.name })), showIf: { type: 'transfer' } },
-        { k: 'catKey', label: 'Categoría', type: 'select', options: allCatOpts(), showIf: { type: 'expense' } },
+        { k: 'catKey', label: 'Categoría', type: 'select', options: [{ v: '', l: 'Elige la categoría' }].concat(allCatOpts()), showIf: { type: 'expense' } },
         { k: 'debtId', label: 'Deuda', type: 'select', options: C.act(S.debts).map(d => ({ v: d.id, l: d.name })), showIf: { type: 'debt' } }
       ],
       onSave(o) {
         if (!o.label) return fail('Ponle nombre');
+        if (o.type === 'expense' && !o.catKey) return fail('Elige la categoría');
         const n = { id: f ? f.id : C.uid(), label: o.label, emoji: o.emoji || '⭐', type: o.type, amount: o.amount || null, account: o.account, order: f ? f.order : 99, updated: Date.now() };
         if (o.type === 'transfer') n.to = o.to; if (o.type === 'debt') n.debtId = o.debtId; if (o.type === 'expense') { const [g, c] = o.catKey.split('|'); n.group = g; n.cat = c; }
         const i = S.favorites.findIndex(x => x.id === n.id); if (i >= 0) S.favorites[i] = n; else S.favorites.push(n);
@@ -700,18 +756,29 @@
   }
   function cats() {
     const budgets = !!S.settings.useBudgets;
-    sheet(`<h2>Categorías</h2><p class="muted small" style="margin-top:-4px">En qué clasificas tus gastos. Toca una para cambiarla.</p>${['surv', 'life', 'edu'].map(g => `<h3>${C.GROUPS[g]}</h3><div class="card" style="padding:4px 14px">${catsOf(g).map(c => `<div class="item" data-act="editCat" data-id="${c.id}"><div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${c.variable ? 'gasto variable' : 'gasto fijo'}</div></div>${budgets ? `<div class="amt">${c.budget ? M(c.budget) : '—'}</div>` : '<span class="muted">›</span>'}</div>`).join('')}</div>`).join('')}<button class="btn primary block" data-act="editCat">＋ Nueva categoría</button>`);
+    const row = x => `<div class="item${x.parent ? ' sub' : ''}" data-act="editCat" data-id="${x.c.id}"><div class="grow"><div class="t">${x.parent ? '↳ ' : ''}${esc(x.c.name)}</div><div class="s">${x.parent ? 'detalle de ' + esc(C.shortCat(x.parent.name)) : x.c.variable ? 'gasto variable' : 'gasto fijo'}</div></div>${budgets && !x.parent ? `<div class="amt">${x.c.budget ? M(x.c.budget) : '—'}</div>` : '<span class="muted">›</span>'}</div>`;
+    sheet(`<h2>Categorías</h2><p class="muted small" style="margin-top:-4px">En qué clasificas tus gastos. Toca una para cambiarla. Un <b>detalle</b> separa una categoría por dentro: por ejemplo Tinto, Fruta o Snacks dentro de Gasto hormiga.</p><div class="g2"><button class="btn primary" data-act="newSub">＋ Detalle</button><button class="btn" data-act="editCat">＋ Categoría</button></div>${['surv', 'life', 'edu'].map(g => `<h3>${C.GROUPS[g]}</h3><div class="card" style="padding:4px 14px">${C.catTree(S, g).map(row).join('')}</div>`).join('')}`);
   }
-  function editCat(id) {
+  // parent: abre el formulario de un detalle nuevo dentro de esa categoría
+  function editCat(id, parent) {
     const c = id ? S.categories.find(x => x.id === id) : null, budgets = !!S.settings.useBudgets;
-    const fields = [{ k: 'name', label: 'Nombre' }, { k: 'group', label: 'Grupo', type: 'select', options: ['surv', 'life', 'edu'].map(g => ({ v: g, l: C.GROUPS[g] })) }, { k: 'variable', label: 'Gasto variable (gasolina, mercado, hormiga…)', type: 'check', hint: 'Cambia día a día; entra en la proyección del gasto diario.' }];
-    if (budgets) fields.push({ k: 'budget', label: 'Presupuesto mensual', type: 'money' }, { k: 'useAvg', label: 'Usar mi promedio real', type: 'check', def: true });
+    const hasSubs = !!c && C.details(S, c.id).length > 0, sub = c ? !!c.parent && C.rootCat(S, c.id) !== c : !!parent;
+    const tops = ['surv', 'life', 'edu'].flatMap(catsOf).filter(x => !c || x.id !== c.id);
+    const main = hasSubs ? {} : { showIf: { parent: '' } }; // un detalle hereda el grupo y lo demás de su categoría
+    const fields = [{ k: 'name', label: 'Nombre', ph: sub ? 'Ej. Tinto' : '' }];
+    if (!hasSubs) fields.push({ k: 'parent', label: 'Es un detalle de', type: 'select', options: [{ v: '', l: 'Ninguna (es una categoría)' }].concat(tops.map(x => ({ v: x.id, l: x.name }))) });
+    fields.push(Object.assign({ k: 'group', label: 'Grupo', type: 'select', options: ['surv', 'life', 'edu'].map(g => ({ v: g, l: C.GROUPS[g] })) }, main),
+      Object.assign({ k: 'variable', label: 'Gasto variable (gasolina, mercado, hormiga…)', type: 'check', hint: 'Cambia día a día; entra en la proyección del gasto diario.' }, main));
+    if (budgets) fields.push(Object.assign({ k: 'budget', label: 'Presupuesto mensual', type: 'money' }, main), Object.assign({ k: 'useAvg', label: 'Usar mi promedio real', type: 'check', def: true }, main));
     form({
-      title: c ? 'Editar categoría' : 'Nueva categoría', values: c || { group: 'life', variable: true, useAvg: true }, fields,
-      onSave(o) { if (!o.name) return fail('Escribe el nombre'); const n = Object.assign({ budget: 0, useAvg: true }, c || {}, o, { id: c ? c.id : C.uid(), updated: Date.now() }); const i = S.categories.findIndex(x => x.id === n.id); if (i >= 0) S.categories[i] = n; else S.categories.push(n); },
+      title: (c ? 'Editar ' : sub ? 'Nuevo ' : 'Nueva ') + (sub ? 'detalle' : 'categoría'),
+      values: c ? Object.assign({}, c, { parent: sub ? c.parent : '' }) : { group: 'life', variable: true, useAvg: true, parent: parent || '' }, fields,
+      onSave(o) { if (!o.name) return fail('Escribe el nombre'); C.saveCategory(S, Object.assign({ budget: 0, useAvg: true }, c || {}, o, { id: c ? c.id : C.uid() })); },
+      deleteBlock: () => hasSubs ? 'Tiene detalles: elimínalos o muévelos primero' : '',
       onDelete: c ? () => { c.deleted = true; c.updated = Date.now(); } : null, after: cats
     });
   }
+  const newSub = () => editCat(null, C.act(S.categories).some(c => c.id === 'hormiga') ? 'hormiga' : (catsOf('life')[0] || {}).id);
   function accountsSheet() {
     const b = C.balances(S), pockets = accs().filter(a => a.kind === 'pocket'), main = accs().filter(a => a.kind !== 'pocket');
     const row = a => {
@@ -1082,12 +1149,17 @@
     cfgList: d => cfgList(d.k), cfgAdd: d => cfgAdd(d.k), recEdit: d => editRec(d.id, recSheet), debtEdit: d => editDebt(d.id, debtSheet),
     setMode: d => { mcTheme.set('mc_theme', d.k); render(); }, setPalette: d => { mcTheme.set('mc_palette', d.k); render(); },
     movTab: d => { movTab = d.k; mv.cat = null; render(); window.scrollTo(0, 0); },
-    spCat: d => { mv.cat = { key: d.k, name: d.n, start: d.s, end: d.e }; mv.q = ''; movTab = 'list'; render(); window.scrollTo(0, 0); },
+    spCat: d => { mv.cat = { key: d.k, name: d.n, start: d.s, end: d.e, sub: null, all: false, sel: null, to: '' }; mv.q = ''; movTab = 'list'; render(); window.scrollTo(0, 0); },
+    catSub: d => { mv.cat.sub = d.v === '*' ? null : d.v; redrawList(); },
+    catAllDates: () => { mv.cat.all = !mv.cat.all; render(); },
+    selStart: () => { mv.cat.sel = new Set(); redrawList(); }, selCancel: () => { mv.cat.sel = null; mv.cat.to = ''; redrawList(); },
+    selAll: () => { const v = mv.cat, every = v.shown.every(id => v.sel.has(id)); v.shown.forEach(id => every ? v.sel.delete(id) : v.sel.add(id)); redrawList(); },
+    selTx: d => { const s = mv.cat.sel; if (!s.delete(d.id)) s.add(d.id); redrawList(); }, selMove,
     catClear: () => { mv.cat = null; render(); }, histNow: () => { histSel = null; render(); window.scrollTo(0, 0); },
     closeSheet,
     toastAct: () => { $('#toast').classList.remove('show'); toastFn && toastFn(); },
     fav: d => quickFav(S.favorites.find(f => f.id === d.id)),
-    favManage, editFav: d => editFav(d.id), cats, editCat: d => editCat(d.id), accounts: accountsSheet, editAcc: d => editAcc(d.id), newPocket: () => editAcc(null, 'pocket'), newAccount: () => editAcc(null, 'bank'),
+    favManage, editFav: d => editFav(d.id), cats, editCat: d => editCat(d.id), newSub, accounts: accountsSheet, editAcc: d => editAcc(d.id), newPocket: () => editAcc(null, 'pocket'), newAccount: () => editAcc(null, 'bank'),
     moveMoney: () => { const pocket = accs().find(x => x.kind === 'pocket'); const from = pocket ? pocket.parent || defAcc() : defAcc(); openTx(null, { type: 'transfer', account: from, to: pocket ? pocket.id : (accs().find(x => x.id !== from) || {}).id }); },
     newSalary: () => openTx(null, { type: 'income', cat: 'Salario' }), settings: settingsSheet,
     pay: d => { const r = S.recurring.find(x => x.id === d.id); openTx(null, { type: r.debtId ? 'debt' : 'expense', amount: r.amount, account: r.account, group: r.group || 'life', cat: r.cat, debtId: r.debtId, recId: r.id, note: '' }); },
@@ -1096,6 +1168,8 @@
     txType: d => setType(d.k),
     txSave: () => txSave(false), txForce: () => txSave(true), txRevise: () => { D._warn = null; drawTx(); },
     pickCat: d => pick({ cat: d.v, group: S.categories.find(c => c.id === d.v).group }),
+    // tocar de nuevo el detalle elegido lo quita y deja la categoría sola
+    pickSub: d => pick({ cat: D.cat === d.v ? C.rootCat(S, d.v).id : d.v }),
     moreCats: () => { D._allCats = true; drawTx(); },
     pickSource: d => pick({ cat: d.v }),
     pickDebt: d => pick({ debtId: d.v, amount: D.amount || C.debtInfo(S, S.debts.find(x => x.id === d.v)).plan || 0 }),
@@ -1172,6 +1246,7 @@
   });
   document.addEventListener('change', async e => {
     const el = e.target;
+    if (el.id === 'mvto') { mv.cat.to = el.value; return; }
     if (el.id === 'gcid') { Sync.setClientId(el.value); return Sync.prepare(); }
     if (el.id === 'gmethod') { Sync.setMethod(el.value); Sync.prepare(); return; }
     if (el.id === 'rfile' && el.files[0]) { try { D._blob = await compress(el.files[0]); D._rm = false; drawTx(); } catch (err) { toast('No pude leer la imagen'); } return; }

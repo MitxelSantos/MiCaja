@@ -71,6 +71,7 @@ def test_flujo_diario(p, webkit, url):
     # alerta antes de guardar un gasto que deja la cuenta en negativo
     page.click("#tabbar [data-act=new]")
     page.fill(".amountin", "20000000")
+    page.click("[data-act=pickCat][data-v=mercado]")
     page.click("[data-act=txSave]")
     expect(page.locator(".warnbox")).to_contain_text("negativo")
     count = len(state(page)["tx"])
