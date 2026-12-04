@@ -26,11 +26,15 @@
     while (m < 1) { m += 12; y--; }
     return y + '-' + pad(m) + '-' + pad(Math.min(d, dim(y, m)));
   }
-  const sum = (arr, f) => arr.reduce((s, x) => s + (f ? f(x) : x), 0);
-  const money = n => {
-    n = Math.round(n || 0);
-    return (n < 0 ? '-' : '') + '$' + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  // Pesos con hasta dos decimales. Toda suma se redondea para que no queden restos como 0,30000000004.
+  const round2 = n => Math.round(n * 100) / 100 || 0;
+  const sum = (arr, f) => round2(arr.reduce((s, x) => s + (f ? f(x) : x), 0));
+  // 12500 → "12.500" · 12500.5 → "12.500,50": los centavos solo se escriben cuando los hay.
+  const num = n => {
+    const [int, dec] = Math.abs(round2(n || 0)).toFixed(2).split('.');
+    return int.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (dec === '00' ? '' : ',' + dec);
   };
+  const money = n => (round2(n || 0) < 0 ? '-' : '') + '$' + num(n);
   const pctStr = (x, d = 0) => x == null || !isFinite(x) ? '—' : (x * 100).toFixed(d) + '%';
   const live = s => (s.tx || []).filter(t => !t.deleted);
   const act = a => (a || []).filter(r => !r.deleted);
@@ -98,6 +102,7 @@
     for (const a of act(state.accounts)) b[a.id] = a.opening || 0;
     // inBalance: el pago ya estaba descontado del saldo con el que se empezó
     for (const t of live(state)) if (!t.inBalance) for (const [id, d] of txEffects(t)) if (id in b) b[id] += d;
+    for (const id of Object.keys(b)) b[id] = round2(b[id]);
     return b;
   }
   function totals(state) {
@@ -107,7 +112,8 @@
       const v = b[a.id]; total += v; if (!a.locked) available += v;
       byKind[a.kind] = (byKind[a.kind] || 0) + v;
     }
-    return { total, available, byKind, byAccount: b };
+    for (const k of Object.keys(byKind)) byKind[k] = round2(byKind[k]);
+    return { total: round2(total), available: round2(available), byKind, byAccount: b };
   }
   const accName = (s, id) => (act(s.accounts).concat(s.accounts || []).find(a => a.id === id) || {}).name || id;
   function catName(s, t) {
@@ -131,7 +137,7 @@
     const pays = live(state).filter(t => t.type === 'debt' && t.debtId === d.id);
     const principal = sum(pays.filter(t => !t.inBalance), t => t.amount - (t.interest || 0));
     const interestPaid = sum(pays, t => t.interest || 0);
-    const balance = Math.max(0, (d.startBalance || 0) - principal);
+    const balance = round2(Math.max(0, (d.startBalance || 0) - principal));
     const original = Math.max(d.original || 0, d.startBalance || 0);
     const progress = original > 0 ? Math.min(1, 1 - balance / original) : null;
     const plan = d.plan || d.cuota || d.min || 0;
@@ -206,6 +212,7 @@
       if (t.type === 'expense') { const k = t.group + '|' + t.cat; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
       else if (t.type === 'debt') { const k = 'debt|' + t.debtId; spentBy[k] = (spentBy[k] || 0) + t.amount; spent += t.amount; }
     }
+    spent = round2(spent); for (const k of Object.keys(spentBy)) spentBy[k] = round2(spentBy[k]);
     const rows = []; const seen = new Set(); const avgs = catAverages(state, today);
     for (const c of act(state.categories)) {
       const key = c.group + '|' + c.id; seen.add(key);
@@ -242,8 +249,8 @@
     const varSpent = sum(sm.txs.filter(t => t.type === 'expense' && !t.recId), t => t.amount);
     const varBudget = sum(sm.rows.filter(r => r.variable), r => r.budget || 0);
     const daily = elapsed >= 5 ? varSpent / elapsed : varBudget / cy.days;
-    const projectedSpend = sm.spent + pendingTotal + daily * daysLeft;
-    const projectedSavings = income - projectedSpend;
+    const projectedSpend = round2(sm.spent + pendingTotal + Math.round(daily * daysLeft));
+    const projectedSavings = round2(income - projectedSpend);
     return { income, incomeReceived: sm.income, spent: sm.spent, pendingTotal, daily, daysLeft, projectedSpend, projectedSavings, goal: state.settings.savingsGoal || 0, elapsed };
   }
   function alerts(state, today) {
@@ -256,7 +263,7 @@
       else if (o.status === 'soon') out.push({ key: 'due:' + o.rec.id, level: 'warn', msg: `${o.rec.name} ${money(o.amount)} vence ${o.daysTo === 0 ? 'hoy' : o.daysTo === 1 ? 'mañana' : 'en ' + o.daysTo + ' días'}.` });
     }
     const need = {};
-    for (const o of obs) if (o.status !== 'paid') { const n = need[o.rec.account] || (need[o.rec.account] = { sum: 0, near: false }); n.sum += o.amount; if (o.daysTo <= 5) n.near = true; }
+    for (const o of obs) if (o.status !== 'paid') { const n = need[o.rec.account] || (need[o.rec.account] = { sum: 0, near: false }); n.sum = round2(n.sum + o.amount); if (o.daysTo <= 5) n.near = true; }
     for (const id of Object.keys(need)) {
       if (bals[id] != null && bals[id] < need[id].sum) out.push({ key: 'fund:' + id, level: need[id].near ? 'danger' : 'warn', msg: `${accName(state, id)} tiene ${money(bals[id])} y faltan ${money(need[id].sum - bals[id])} para cubrir los pagos pendientes del ciclo (${money(need[id].sum)}).` });
     }
@@ -391,7 +398,7 @@
       const per = new Array(days).fill(0);
       live(state).filter(t => isSpend(t) && t.date >= cy.start && t.date <= cy.end)
         .forEach(t => { per[Math.min(days - 1, diffDays(cy.start, t.date))] += t.amount; });
-      let total = 0; return per.map(v => (total += v));
+      let total = 0; return per.map(v => (total = round2(total + v)));
     };
     const previous = acc(prev, prev.days);
     return { cycle: cur, current: acc(cur, diffDays(cur.start, today) + 1), previous: previous[previous.length - 1] ? previous : null };
@@ -415,10 +422,10 @@
     for (const t of between(cy.start, cy.end)) {
       const key = spendKey(t);
       const r = rows.get(key) || rows.set(key, { key, group: t.type === 'debt' ? 'debt' : t.group, name: catName(state, t), amount: 0, count: 0, prev: 0 }).get(key);
-      r.amount += t.amount; r.count++;
+      r.amount = round2(r.amount + t.amount); r.count++;
     }
     const before = comparable ? between(prev.start, cut) : [];
-    for (const t of before) { const r = rows.get(spendKey(t)); if (r) r.prev += t.amount; }
+    for (const t of before) { const r = rows.get(spendKey(t)); if (r) r.prev = round2(r.prev + t.amount); }
     const list = [...rows.values()].sort((a, b) => b.amount - a.amount);
     const rise = comparable ? list.filter(r => r.amount > r.prev).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0] || null : null;
     return { cycle: cy, prevCycle: prev, current, day, rows: list, rise,
@@ -440,9 +447,9 @@
     const items = all.filter(o => o.status !== 'paid').map(o => {
       const id = o.rec.account, covered = Math.min(kept[id] || 0, o.amount);
       if (covered) kept[id] -= covered;
-      free -= o.amount - covered;
+      free = round2(free - (o.amount - covered));
       let missing = 0; // lo que no alcanza en la cuenta de la que sale este pago
-      if (id in left) { left[id] -= o.amount; missing = Math.min(o.amount, Math.max(0, -left[id])); }
+      if (id in left) { left[id] = round2(left[id] - o.amount); missing = Math.min(o.amount, Math.max(0, -left[id])); }
       return Object.assign({}, o, { covered, after: free, missing });
     });
     const daysLeft = diffDays(today, cy.end) + 1; // contando hoy
@@ -453,6 +460,57 @@
   function monthsToFree(state) {
     const av = avalanche(state);
     return av.length ? Math.max(...av.map(i => i.months)) : null;
+  }
+
+  // ---------- simulador de abonos ----------
+  // Deudas activas sin pagar: las que tienen datos completos para simular y las que no (con lo que les falta).
+  function simulable(state) {
+    const ready = [], missing = [];
+    for (const d of act(state.debts).filter(x => x.active !== false)) {
+      const i = debtInfo(state, d);
+      if (i.balance <= 0 && i.original > 0) continue; // ya pagada
+      const need = [];
+      if (d.kind === 'cuotas') {
+        if (!(d.cuota > 0)) need.push('valor de la cuota');
+        if (i.balance <= 0) need.push('cuotas restantes');
+      } else {
+        if (i.balance <= 0) need.push('saldo actual');
+        if (d.rate == null) need.push('tasa EA');
+        if (!(i.plan > 0)) need.push('pago al mes');
+      }
+      if (need.length) missing.push({ d, need }); else ready.push(i);
+    }
+    return { ready, missing };
+  }
+  // Mes a mes: primero el interés sobre el saldo y luego el pago. Infinity si el pago no cubre el interés.
+  function amortize(balance, pay, monthly) {
+    if (balance <= 0) return { months: 0, interest: 0 };
+    const never = { months: Infinity, interest: Infinity };
+    if (!(pay > 0) || pay <= balance * monthly) return never;
+    let left = balance, interest = 0, months = 0;
+    while (left > 0 && months < 1200) {
+      const i = round2(left * monthly);
+      interest = round2(interest + i);
+      left = round2(Math.max(0, left + i - pay));
+      months++;
+    }
+    return left > 0 ? never : { months, interest };
+  }
+  /* Qué cambia con un abono extra cada mes (`extra`) y/o un abono único hoy (`once`).
+     Cuotas fijas: el saldo ya es la suma de las cuotas, así que el abono se toma como adelanto
+     y no se calcula ahorro de intereses (depende de la entidad). */
+  function simulate(state, debtId, extra, once) {
+    const i = simulable(state).ready.find(x => x.d.id === debtId);
+    if (!i) return null;
+    const cuotas = i.d.kind === 'cuotas';
+    const monthly = cuotas ? 0 : Math.pow(1 + i.d.rate / 100, 1 / 12) - 1;
+    const base = amortize(i.balance, i.plan, monthly);
+    const after = amortize(round2(Math.max(0, i.balance - (once || 0))), round2(i.plan + (extra || 0)), monthly);
+    const both = isFinite(base.months) && isFinite(after.months);
+    return { balance: i.balance, pay: i.plan, cuotas, base, after,
+      savedMonths: both ? base.months - after.months : null,
+      savedInterest: both && !cuotas ? round2(base.interest - after.interest) : null,
+      excess: round2(Math.max(0, (once || 0) - i.balance)) };
   }
 
   // ---------- respaldo ----------
@@ -501,7 +559,7 @@
     row.push(cell.trim()); rows.push(row);
     return rows.filter(r => r.some(x => x !== ''));
   }
-  // Pesos enteros. Acepta "1.234.567", "1,234,567.50", "-45.000", "(45.000)", "$ 45.000-".
+  // Pesos, con hasta dos decimales. Acepta "1.234.567", "1,234,567.50", "-45.000", "(45.000)", "$ 45.000-".
   function parseAmount(s) {
     let v = String(s == null ? '' : s).replace(/cop|\$|\s/gi, '');
     if (!v) return null;
@@ -514,7 +572,7 @@
     else { const m = v.match(/^\d*([.,])\d{1,2}$/); if (m) dec = m[1]; }
     if (dec) { const i = v.lastIndexOf(dec); v = v.slice(0, i).replace(/[.,]/g, '') + '.' + v.slice(i + 1); }
     else v = v.replace(/[.,]/g, '');
-    const n = Math.round(Number(v));
+    const n = round2(Number(v));
     return isFinite(n) ? (neg ? -n : n) : null;
   }
   const MESES = { ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6, jul: 7, ago: 8, aug: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, dec: 12 };
@@ -573,6 +631,8 @@
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
   // Movimientos candidatos a partir del extracto, marcando los que no conviene importar.
   function importCandidates(state, rows, map, account, today) {
+    // el extracto trae centavos que quizá no se anotaron: menos de un peso de diferencia es el mismo movimiento
+    const same = (a, b) => Math.abs(a - b) < 1;
     const used = new Set(), seen = {}, out = [];
     const ids = new Set((state.tx || []).map(t => t.id));
     const mine = live(state).map(t => ({ t, delta: sum(txEffects(t).filter(e => e[0] === account), e => e[1]) })).filter(x => x.delta);
@@ -581,7 +641,7 @@
       const date = parseDate(r[map.date], map.order);
       if (!date) continue;
       let value = map.amount >= 0 ? parseAmount(r[map.amount])
-        : Math.abs(parseAmount(r[map.credit]) || 0) - Math.abs(parseAmount(r[map.debit]) || 0);
+        : round2(Math.abs(parseAmount(r[map.credit]) || 0) - Math.abs(parseAmount(r[map.debit]) || 0));
       if (!value) continue;
       if (map.invert) value = -value;
       const desc = String(r[map.desc] || '').replace(/\s+/g, ' ').slice(0, 80);
@@ -593,7 +653,7 @@
     const dup = new Set();
     for (const gap of [0, 1, 2]) for (const c of out) {
       if (dup.has(c)) continue;
-      const hit = mine.find(x => !used.has(x.t) && x.delta === c.value && Math.abs(diffDays(x.t.date, c.date)) <= gap);
+      const hit = mine.find(x => !used.has(x.t) && same(x.delta, c.value) && Math.abs(diffDays(x.t.date, c.date)) <= gap);
       if (hit) { used.add(hit.t); dup.add(c); }
     }
     const paid = new Set(live(state).filter(t => t.recId).map(t => t.recId + '|' + cycleOf(state, t.date).start));
@@ -606,7 +666,7 @@
       const n = norm(c.desc);
       if (c.value > 0) { c.what = 'i|' + (/\b(nomina|salario)\b/.test(n) ? 'Salario' : 'Otro ingreso'); continue; }
       const cy = cycleOf(state, c.date);
-      const rec = act(state.recurring).find(x => x.active !== false && x.account === account && x.amount === c.amount && !paid.has(x.id + '|' + cy.start)
+      const rec = act(state.recurring).find(x => x.active !== false && x.account === account && same(x.amount, c.amount) && !paid.has(x.id + '|' + cy.start)
         && dueInCycle(x.day, cy) && Math.abs(diffDays(dueInCycle(x.day, cy), c.date)) <= 5);
       if (rec) { paid.add(rec.id + '|' + cy.start); c.what = 'r|' + rec.id; }
       else if (account !== 'cash' && /\bretiro\b|\bcajero\b/.test(n)) c.what = 't|cash';
@@ -725,7 +785,7 @@
   }
   // Un texto que empiece por = + - @ se abriría como fórmula en Excel: se le antepone un apóstrofo.
   const csvCell = v => typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" + v : String(v == null ? '' : v);
-  const csvOut = (rows, sep) => { const q = v => '"' + csvCell(v).replace(/"/g, '""') + '"'; return rows.map(r => r.map(q).join(sep)).join('\n'); };
+  const csvOut = (rows, sep) => { const q = v => '"' + (sep === ';' && typeof v === 'number' ? String(v).replace('.', ',') : csvCell(v)).replace(/"/g, '""') + '"'; return rows.map(r => r.map(q).join(sep)).join('\n'); };
   function exportCSV(state, opts) {
     opts = opts || {}; const sep = opts.sep || ',';
     const head = ['fecha', 'tipo', 'cuenta', 'destino', 'grupo', 'categoria', 'monto', 'intereses', 'nota', 'comprobante'];
@@ -734,7 +794,7 @@
   }
   function exportDebtsCSV(state, sep) {
     const head = ['deuda', 'tipo', 'tasa_ea_pct', 'saldo_actual', 'monto_original', 'plan_mensual', 'cuotas_restantes', 'progreso_pct', 'meses_estimados', 'compartida', 'activa'];
-    const rows = act(state.debts).map(d => { const i = debtInfo(state, d); return [d.name, d.kind, d.rate == null ? '' : d.rate, Math.round(i.balance), i.original, i.plan, i.cuotasLeft == null ? '' : i.cuotasLeft, i.progress == null ? '' : Math.round(i.progress * 1000) / 10, isFinite(i.months) ? i.months : '', d.shared ? 'si' : '', d.active === false ? 'no' : 'si']; });
+    const rows = act(state.debts).map(d => { const i = debtInfo(state, d); return [d.name, d.kind, d.rate == null ? '' : d.rate, i.balance, i.original, i.plan, i.cuotasLeft == null ? '' : i.cuotasLeft, i.progress == null ? '' : Math.round(i.progress * 1000) / 10, isFinite(i.months) ? i.months : '', d.shared ? 'si' : '', d.active === false ? 'no' : 'si']; });
     return csvOut([head].concat(rows), sep || ',');
   }
   function exportFixedCSV(state, sep) {
@@ -745,5 +805,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree, simulable, simulate };
 });

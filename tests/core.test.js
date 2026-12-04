@@ -198,7 +198,7 @@ t('recordatorios .ics', () => {
   assert.ok(!ics.includes('pausado'), 'los pausados no');
 });
 t('importar: montos y fechas', () => {
-  const cases = { '1.234.567': 1234567, '1,234,567.50': 1234568, '-45.000': -45000, '(45.000)': -45000, '$ 45.000-': -45000, '45000.00': 45000, '1.234,5': 1235, '-.50': -1, 'abc': null, '': null };
+  const cases = { '1.234.567': 1234567, '1,234,567.50': 1234567.5, '-45.000': -45000, '(45.000)': -45000, '$ 45.000-': -45000, '45000.00': 45000, '1.234,5': 1234.5, '-.50': -0.5, 'abc': null, '': null };
   for (const k of Object.keys(cases)) assert.strictEqual(Core.parseAmount(k), cases[k], k);
   assert.strictEqual(Core.parseDate('03/04/2026'), '2026-04-03');
   assert.strictEqual(Core.parseDate('03/04/2026', 'mdy'), '2026-03-04');
@@ -444,5 +444,63 @@ t('comprobantes de un respaldo: solo imágenes en base64 con identificador propi
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:application/octet-stream;base64,QUI='), 'QUI=');
   for (const [id, url] of [['x', 'data:image/jpeg;base64,QUJD'], ['rc_a', 'data:text/html;base64,QUJD'], ['rc_a', 'https://ejemplo.com/a.jpg'], ['rc_a', 7]])
     assert.strictEqual(Core.receiptData(id, url), null);
+});
+t('centavos: se muestran solo cuando los hay y las sumas no dejan restos', () => {
+  assert.strictEqual(Core.money(12500), '$12.500');
+  assert.strictEqual(Core.money(12500.5), '$12.500,50');
+  assert.strictEqual(Core.money(-0.05), '-$0,05');
+  assert.strictEqual(Core.money(0.1 + 0.2 - 0.3), '$0');
+  const s = base(); s.accounts.find(a => a.id === 'bank').opening = 0.1;
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 0.2, cat: 'Otro ingreso' }), tx({ type: 'expense', account: 'bank', amount: 0.3, group: 'life', cat: 'otros' }));
+  assert.strictEqual(Core.balances(s).bank, 0);
+  assert.strictEqual(Core.closeAccountBlocker(Object.assign({}, s, { recurring: [], favorites: [] }), 'bank'), '');
+});
+t('CSV para Excel en español: los decimales van con coma', () => {
+  const s = base(); s.tx = [tx({ type: 'expense', account: 'bank', amount: 1234.5, group: 'life', cat: 'otros' })];
+  assert.ok(Core.exportCSV(s, { sep: ';' }).includes('"1234,5"'));
+  assert.ok(Core.exportCSV(s).includes('"1234.5"'));
+});
+const conDeudas = debts => { const s = Seed.create(); s.setupDone = true; s.debts = debts.map(d => Object.assign({ updated: 1, kind: 'saldo' }, d)); return s; };
+t('simulador: solo las deudas con datos completos; las demás dicen qué les falta', () => {
+  const s = conDeudas([
+    { id: 'a', name: 'Completa', startBalance: 1000000, rate: 20, plan: 100000 },
+    { id: 'b', name: 'Sin tasa', startBalance: 500000, plan: 50000 },
+    { id: 'c', name: 'Cuotas', kind: 'cuotas', startBalance: 300000, cuota: 100000 },
+    { id: 'd', name: 'Sin pago', startBalance: 500000, rate: 0 },
+    { id: 'e', name: 'Pagada', original: 100, startBalance: 0 },
+    { id: 'f', name: 'Inactiva', startBalance: 100, rate: 1, plan: 1, active: false }
+  ]);
+  const r = Core.simulable(s);
+  assert.deepStrictEqual(r.ready.map(i => i.d.id), ['a', 'c']);
+  assert.deepStrictEqual(r.missing.map(m => [m.d.id, m.need]), [['b', ['tasa EA']], ['d', ['pago al mes']]]);
+  assert.strictEqual(Core.simulate(s, 'b', 1000, 0), null);
+});
+t('simulador: un abono acorta el plazo y ahorra intereses', () => {
+  const s = conDeudas([{ id: 'a', name: 'A', startBalance: 5000000, rate: 20, plan: 300000 }]);
+  const nada = Core.simulate(s, 'a', 0, 0), con = Core.simulate(s, 'a', 100000, 1000000);
+  assert.strictEqual(nada.base.months, Core.payoffMonths(5000000, 300000, 20));
+  assert.strictEqual(nada.savedMonths, 0); assert.strictEqual(nada.savedInterest, 0);
+  assert.strictEqual(con.after.months, Core.payoffMonths(4000000, 400000, 20));
+  assert.strictEqual(con.savedMonths, nada.base.months - con.after.months);
+  assert.ok(con.savedInterest > 0 && con.after.interest < con.base.interest);
+  // abono único mayor que la deuda: queda libre y se dice cuánto sobra
+  const todo = Core.simulate(s, 'a', 0, 5000100);
+  assert.deepStrictEqual([todo.after.months, todo.excess], [0, 100]);
+  // pago que no cubre el interés: sin extra no se termina; con extra sí
+  s.debts[0].plan = 1000;
+  const corto = Core.simulate(s, 'a', 500000, 0);
+  assert.strictEqual(corto.base.months, Infinity); assert.ok(isFinite(corto.after.months)); assert.strictEqual(corto.savedMonths, null);
+});
+t('simulador: cuotas fijas proyectan meses, sin ahorro de intereses', () => {
+  const s = conDeudas([{ id: 'c', name: 'C', kind: 'cuotas', startBalance: 1200000, cuota: 100000, rate: 25 }]);
+  const r = Core.simulate(s, 'c', 100000, 200000);
+  assert.deepStrictEqual([r.cuotas, r.base.months, r.after.months, r.savedMonths, r.savedInterest], [true, 12, 5, 7, null]);
+});
+t('importar: lo anotado sin centavos no se duplica con un extracto que sí los trae', () => {
+  const s = base(); s.setupDate = '2026-11-01';
+  s.tx = [tx({ type: 'expense', account: 'bank', amount: 12500, group: 'life', cat: 'otros', date: '2026-12-01' })];
+  const map = { header: -1, date: 0, desc: 1, amount: 2, debit: -1, credit: -1, order: 'dmy', invert: false };
+  const r = Core.importCandidates(s, [['01/12/2026', 'Compra', '-12.500,40'], ['02/12/2026', 'Otra', '-3.000,75']], map, 'bank', '2026-12-04');
+  assert.deepStrictEqual(r.map(c => [c.amount, c.include]), [[12500.4, false], [3000.75, true]]);
 });
 console.log(`\n${n} pruebas OK`);

@@ -200,6 +200,7 @@ svg.chart .dot-out{fill:var(--c-out);stroke:var(--card);stroke-width:2}
 .free .prog+.bar{margin-bottom:10px}
 .calc{border-top:1px solid var(--line);margin:10px 0 8px;padding-top:8px;font-size:14px}
 .calc div{display:flex;justify-content:space-between;padding:2px 0}.calc span{color:var(--mut)}
+#simout .calc{border-top:0;margin-top:0;padding-top:0}
 .step{position:relative;padding:12px 0 12px 20px;border-bottom:1px solid var(--line)}
 .step:last-child{border-bottom:0}
 .step:before{content:"";position:absolute;left:0;top:19px;width:9px;height:9px;border-radius:50%;background:var(--mut);z-index:1}

@@ -258,6 +258,81 @@ def test_ajuste_de_cuadre_y_buscador(p, browsers, url):
     ctx.close()
 
 
+def test_simulador_de_deudas(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)  # la deuda "Tarjeta" se crea sin tasa ni pago
+    page.evaluate("""() => { const S = window.__app.S;
+      S.debts.push({ id: 'd_a', name: 'Préstamo', kind: 'saldo', startBalance: 5000000, original: 5000000, rate: 20, plan: 300000, updated: Date.now() });
+      S.debts.push({ id: 'd_c', name: 'Electro', kind: 'cuotas', startBalance: 1200000, original: 1200000, cuota: 100000, updated: Date.now() });
+      window.__app.A.tab({ t: 'plan' }); }""")
+    page.click("[data-act=planTab][data-k=debts]")
+    page.click("[data-act=simOpen]")
+    box = page.locator("#simbox")
+    expect(box).to_contain_text("falta: tasa EA, pago al mes")
+    expect(page.locator("[data-act=simPick]")).to_have_count(2)  # solo las completas
+    out = page.locator("#simout")
+    expect(out).to_contain_text("Escribe un abono")
+    page.click("[data-act=simPick][data-v=d_a]")
+    extra = page.locator("[data-sim=extra]")
+    extra.press_sequentially("200000")
+    expect(extra).to_have_value("200.000")
+    expect(extra).to_be_focused()  # se calcula mientras escribes
+    expect(out).to_contain_text("en intereses")
+    page.click("[data-act=simPick][data-v=d_c]")
+    expect(out).to_contain_text("Cuotas fijas")
+    expect(out).to_contain_text("adelanto de cuotas")
+    expect(out).not_to_contain_text("te ahorras")
+    assert state(page)["tx"] == []  # no registra nada
+    assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
+    # completar los datos que faltan devuelve al simulador
+    page.click("[data-act=simFix]")
+    page.fill("#gform [name=rate]", "28,5")
+    page.fill("#gform [name=plan]", "250000")
+    page.click("[data-act=formSave]")
+    expect(page.locator("[data-act=simPick]")).to_have_count(3)
+    assert [d["rate"] for d in state(page)["debts"] if d["name"] == "Tarjeta"] == [28.5]
+    assert not errors, errors
+    ctx.close()
+
+
+def test_centavos(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.click("#tabbar [data-t=more]")
+    page.click("#tabbar [data-t=home]")
+    page.click("#tabbar [data-act=new]")
+    field = page.locator(".amountin")
+    expect(field).to_have_attribute("inputmode", "decimal")  # teclado con coma
+    field.press_sequentially("12500,758")  # solo dos decimales
+    expect(field).to_have_value("12.500,75")
+    field.fill("")
+    field.press_sequentially("1.250.000")  # quien escribe los puntos de miles no pierde ceros
+    expect(field).to_have_value("1.250.000")
+    field.fill("")
+    field.press_sequentially("1234.5")  # teclado que solo trae punto
+    expect(field).to_have_value("1.234,5")
+    field.press("Backspace")
+    field.press("Backspace")
+    expect(field).to_have_value("1.234")
+    field.press_sequentially(",25")
+    page.click("[data-act=pickCat][data-v=hormiga]")
+    page.click("[data-act=txSave]")
+    assert state(page)["tx"][-1]["amount"] == 1234.25
+    expect(page.locator(".hero .big")).to_have_text("$5.678.765,75")
+    # al editar, el valor conserva sus centavos
+    page.click(f"[data-act=openTx][data-id='{state(page)['tx'][-1]['id']}']")
+    expect(page.locator(".amountin")).to_have_value("1.234,25")
+    close_sheet(page)
+    assert not errors, errors
+    ctx.close()
+
+
 def test_atras_cierra_la_ventana(p, browsers, url):
     ctx = iphone(p, browsers["chromium"], service_workers="block")
     page = ctx.new_page()
@@ -960,6 +1035,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

@@ -6,8 +6,28 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => C.todayStr();
-  const fmtN = n => n ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '';
-  const parseM = s => parseInt(String(s || '').replace(/\D/g, ''), 10) || 0;
+  const fmtN = n => n ? (n < 0 ? '-' : '') + C.num(n) : '';
+  // Lee un campo de dinero: puntos de miles y coma decimal.
+  const parseM = s => C.round2(parseFloat(String(s || '').replace(/[^\d,]/g, '').replace(',', '.')) || 0);
+  // Mientras se escribe: pone los puntos de miles y deja hasta dos decimales después de la coma.
+  // Un punto escrito a mano vale como coma (hay teclados sin ella); si le siguen tres cifras, era de miles.
+  function typedMoney(el, how, data) {
+    const raw = el.value;
+    if (/Paste|Drop|Replacement/.test(how) || (how === 'insertText' && data && data.length > 1)) { // pegado: cualquier formato
+      delete el.dataset.dot; return fmtN(Math.abs(C.parseAmount(raw) || 0));
+    }
+    let v = raw.replace(/[^\d.,]/g, '');
+    if (how.startsWith('insert')) {
+      if (data === '.' && v.endsWith('.')) { v = v.slice(0, -1) + ','; el.dataset.dot = '1'; }
+      else if (data === ',') delete el.dataset.dot;
+    }
+    const i = v.indexOf(',');
+    let int = (i < 0 ? v : v.slice(0, i)).replace(/\D/g, ''), dec = i < 0 ? null : v.slice(i + 1).replace(/\D/g, '');
+    if (dec == null) delete el.dataset.dot;
+    else if (dec.length > 2 && el.dataset.dot) { int += dec; dec = null; delete el.dataset.dot; }
+    const grouped = int.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return dec == null ? grouped : (grouped || '0') + ',' + dec.slice(0, 2);
+  }
   const parseN = s => { const n = parseFloat(String(s || '').replace(',', '.')); return isFinite(n) ? n : null; };
   const short = n => { const a = Math.abs(n); const s = a >= 1e6 ? (a / 1e6).toFixed(1).replace('.', ',') + 'M' : a >= 1e3 ? Math.round(a / 1e3) + 'k' : String(Math.round(a)); return (n < 0 ? '-' : '') + '$' + s; };
   const GICON = { surv: '🏠', life: '🎯', debt: '💳', edu: '📚' };
@@ -251,7 +271,7 @@
     const hist = C.history(S, t), i = histSel != null && histSel < hist.length ? histSel : hist.length - 1;
     const sp = C.spending(S, t, hist[i].start), word = salaried() ? 'ciclo' : 'mes';
     const than = sp.current ? `a esta altura del ${word} anterior` : `en el ${word} anterior`;
-    const max = Math.max(1, ...sp.rows.map(r => r.amount)), net = sp.income - sp.total;
+    const max = Math.max(1, ...sp.rows.map(r => r.amount)), net = C.round2(sp.income - sp.total);
     const icon = r => GICON[r.group] || '🧾';
     const rows = sp.rows.map(r => `<button class="hbar" data-act="spCat" data-k="${esc(r.key)}" data-n="${esc(r.name)}" data-s="${sp.cycle.start}" data-e="${sp.cycle.end}">
       <span class="row sp"><span class="name">${icon(r)} ${esc(r.name)}</span><b>${M(r.amount)}</b></span>
@@ -261,7 +281,7 @@
     return `<div class="card spend">
       <div class="row sp"><span class="pill">${sp.current ? `Este ${word}` : 'Anterior'} · ${dayLabel(sp.cycle.start)} → ${dayLabel(sp.cycle.end)}</span>${sp.current ? '' : '<button class="btn sm" data-act="histNow">Ver actual</button>'}</div>
       <div class="lbl">${sp.current ? 'Has gastado' : 'Gastaste'}</div><div class="total money">${M(sp.total)}</div>
-      <div class="small">${sp.prevTotal == null ? `<span class="muted">Cuando tengas un ${word} anterior, aquí verás la comparación.</span>` : versus(sp.total - sp.prevTotal, than)}</div>
+      <div class="small">${sp.prevTotal == null ? `<span class="muted">Cuando tengas un ${word} anterior, aquí verás la comparación.</span>` : versus(C.round2(sp.total - sp.prevTotal), than)}</div>
       ${sp.partial ? `<div class="small muted">Ojo: empezaste a registrar a mitad del ${word} anterior.</div>` : ''}
       ${sp.income ? `<div class="kpis two"><div><span>Ingresos</span><b>${M(sp.income)}</b></div><div><span>${net < 0 ? 'Gastaste de más' : sp.current ? 'Te queda de lo recibido' : 'Te quedó'}</span><b style="color:${net < 0 ? 'var(--dg)' : 'var(--ok)'}">${M(Math.abs(net))}</b></div></div>` : ''}</div>
     ${sp.rise && sp.prevTotal ? `<div class="tip"><b>Para mirar</b><div style="margin-top:4px">Lo que más subió: <strong>${esc(sp.rise.name)}</strong>, ${M(sp.rise.amount - sp.rise.prev)} más que ${than}.</div></div>` : ''}
@@ -289,7 +309,7 @@
       if (mv.type === 'norec') list = list.filter(x => !x.receipt && x.account !== 'cash' && x.type !== 'adjust' && x.amount >= th);
       else if (mv.type !== 'all') list = list.filter(x => x.type === mv.type);
     }
-    if (mv.q) { const q = mv.q.toLowerCase(); list = list.filter(x => (C.catName(S, x) + ' ' + (x.note || '') + ' ' + x.amount + ' ' + C.accName(S, x.account)).toLowerCase().includes(q)); }
+    if (mv.q) { const q = mv.q.toLowerCase(); list = list.filter(x => (C.catName(S, x) + ' ' + (x.note || '') + ' ' + x.amount + ' ' + M(x.amount) + ' ' + C.accName(S, x.account)).toLowerCase().includes(q)); }
     list.sort((a, b) => b.date.localeCompare(a.date) || (b.updated || 0) - (a.updated || 0));
     const days = {}; list.forEach(x => (days[x.date] = days[x.date] || []).push(x));
     return `<div class="muted small count">${list.length} ${list.length === 1 ? 'movimiento' : 'movimientos'}</div>
@@ -344,7 +364,6 @@
     const all = C.act(S.debts), av = C.avalanche(S), ov = C.debtOverall(S);
     if (!all.length) return '<div class="card empty"><div class="big-e">💳</div>Sin deudas registradas.<br>Agrégalas y verás en qué orden pagarlas.<br><button class="btn sm" data-act="goCfg" data-k="debt" style="margin-top:10px">Agregar en Configurar</button></div>';
     const months = C.monthsToFree(S), p = Math.round((ov.progress || 0) * 100);
-    const when = m => C.monthYear(Date.now() + m * 30.44 * 864e5);
     const done = all.filter(d => d.active !== false && !av.some(i => i.d.id === d.id));
     const cards = av.map((i, n) => { const dp = Math.round((i.progress || 0) * 100); return `<div class="card debt"><div class="row sp" data-act="editDebt" data-id="${i.d.id}"><span class="num">${n + 1}</span><div class="grow"><div class="t">${esc(i.d.name)}</div><div class="muted small">${i.d.rate != null ? 'Tasa ' + i.d.rate + '% EA' : 'Sin tasa registrada'}${i.cuotasLeft != null ? ' · ' + i.cuotasLeft + ' cuotas' : ''} · plan ${M(i.plan)}/mes</div></div><div class="amt">${M(i.balance)}</div></div><div class="prog"><span>${dp}% pagado</span><span>libre ≈ ${isFinite(i.months) ? when(i.months) : '—'}</span></div><div class="bar"><i style="width:${dp}%"></i></div><div class="row" style="margin-top:10px"><button class="btn sm" data-act="payDebt" data-id="${i.d.id}">Registrar pago</button><span class="muted small">${n === 0 && av.length > 1 ? '🎯 Abona extra aquí primero' : ''}</span></div></div>`; }).join('');
     return `<div class="card free">
@@ -352,10 +371,46 @@
       <div class="prog"><span>${p}% pagado</span><span>de ${M(ov.original)}</span></div><div class="bar"><i style="width:${p}%"></i></div>
       ${months == null ? '' : `<div class="perday">${isFinite(months) ? `Libre de deudas ≈ <b>${when(months)}</b> con tus pagos actuales` : 'Pon un pago al mes a cada deuda para calcular cuándo quedas libre.'}</div>`}</div>
     ${av.some(i => i.d.rate == null) ? '<div class="alert info" data-act="debtsUpdate"><span>ℹ️</span><span>Hay deudas sin tasa y van al final. Toca para completarla y que el orden sea confiable.</span></div>' : ''}
+    ${av.length ? '<button class="btn block" data-act="simOpen" style="margin-bottom:12px">🧮 Simular un abono</button>' : ''}
     ${av.length ? '<h3>En este orden (Avalancha)</h3>' + cards : ''}
     ${done.length ? `<div class="card"><div class="small muted">Pagadas: ${done.map(d => esc(d.name)).join(', ')}</div></div>` : ''}
     ${av.length ? '<button class="btn block" data-act="debtsUpdate">↻ Actualizar saldos</button>' : ''}
     ${link('goCfg', 'Agregar o cambiar deudas', 'data-k="debt"')}`;
+  }
+
+  // Mes en que se termina, contando `m` meses desde hoy
+  const when = m => C.monthYear(Date.now() + m * 30.44 * 864e5);
+
+  // ---------- simulador de abonos a deudas ----------
+  let sim = { id: null, extra: 0, once: 0 };
+  function simSheet() {
+    const { ready, missing } = C.simulable(S);
+    if (!ready.some(i => i.d.id === sim.id)) sim.id = ready.length ? ready[0].d.id : null;
+    const input = (k, label, hint) => `<label class="fld"><span>${label}</span><input data-sim="${k}" data-money inputmode="decimal" placeholder="0" value="${fmtN(sim[k])}"><div class="hint">${hint}</div></label>`;
+    sheet(`<div id="simbox"><h2>Simular un abono</h2><p class="muted small" style="margin-top:-4px">Solo calcula: no registra pagos ni cambia tus saldos.</p>
+    ${ready.length ? `${field('Deuda', pills('simPick', ready.map(i => [i.d.id, esc(i.d.name) + (i.d.kind === 'cuotas' ? ' · cuotas fijas' : '')]), sim.id))}
+      ${input('extra', 'Abono extra cada mes', 'Además de tu pago de siempre.')}
+      ${input('once', 'Abono único hoy', 'Por ejemplo, la prima.')}
+      <div id="simout"></div>`
+      : '<div class="card empty">Ninguna deuda tiene todavía los datos completos para simular.</div>'}
+    ${missing.length ? `<h3>Les faltan datos</h3><div class="card" style="padding:4px 14px">${missing.map(m => `<div class="item" data-act="simFix" data-id="${m.d.id}"><div class="ico">💳</div><div class="grow"><div class="t">${esc(m.d.name)}</div><div class="s">falta: ${m.need.join(', ')}</div></div><span class="chev">›</span></div>`).join('')}</div>` : ''}</div>`);
+    simDraw();
+  }
+  function simDraw() {
+    const out = $('#simout'), r = out && C.simulate(S, sim.id, sim.extra, sim.once);
+    if (!r) return;
+    const ends = x => !isFinite(x.months) ? 'no se termina' : x.months === 0 ? 'quedas libre ya' : `${when(x.months)} · ${plural(x.months, 'mes', 'meses')}`;
+    const row = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
+    const trying = sim.extra > 0 || sim.once > 0;
+    out.innerHTML = `<div class="card free">
+      ${r.cuotas ? '<div style="margin-bottom:8px"><span class="pill warn">Cuotas fijas</span></div>' : ''}
+      <div class="calc">${row('Debes hoy', M(r.balance))}${row(r.cuotas ? 'Cuota al mes' : 'Pago al mes', M(r.pay))}${row('Terminas así', ends(r.base))}${trying ? row('Con tu abono', ends(r.after)) : ''}</div>
+      ${!trying ? '<div class="perday">Escribe un abono para comparar.</div>' : ''}
+      ${trying && r.savedMonths > 0 ? `<div class="perday">Terminas <b>${plural(r.savedMonths, 'mes', 'meses')}</b> antes${r.savedInterest > 0 ? ` y te ahorras ≈ <b>${M(Math.round(r.savedInterest))}</b> en intereses` : ''}.</div>` : ''}
+      ${trying && r.savedMonths === 0 ? `<div class="perday">No alcanza a quitar un mes completo${r.savedInterest > 0 ? `, pero te ahorras ≈ <b>${M(Math.round(r.savedInterest))}</b> en intereses` : ''}.</div>` : ''}
+      ${!isFinite(r.base.months) ? `<div class="perday">Con tu pago actual no se termina: no cubre los intereses del mes.</div>` : ''}
+      ${r.excess > 0 ? `<div class="small muted">Sobran ${M(r.excess)} del abono único.</div>` : ''}
+      <div class="small muted">${r.cuotas ? 'El abono se toma como adelanto de cuotas. No calculo ahorro de intereses: eso depende de tu entidad, pregúntale antes de abonar.' : 'Estimado: no incluye seguros, cuotas de manejo ni cambios de tasa.'}</div></div>`;
   }
 
   // ---------- Configurar ----------
@@ -455,12 +510,12 @@
     const w = d._warn ? `<div class="warnbox"><b>⚠ Antes de guardar</b>${d._warn.alerts.map(a => `<div style="margin-top:6px">• ${esc(a.msg)}</div>`).join('')}${d._warn.incomeKnown ? `<div class="small muted" style="margin-top:8px">Ahorro proyectado: ${M(d._warn.savingsBefore)} → <b>${M(d._warn.savingsAfter)}</b> (meta ${M(d._warn.goal)})</div>` : ''}<div class="row" style="margin-top:10px"><button class="btn sm" data-act="txRevise">Revisar</button><button class="btn sm danger" data-act="txForce">Guardar de todos modos</button></div></div>` : '';
     $('#txbox').innerHTML = `
       <div class="seg">${typ.map(([k, l]) => `<button class="${d.type === k ? 'on' : ''}" data-act="txType" data-k="${k}">${l}</button>`).join('')}</div>
-      <div style="text-align:center"><div class="muted small">Monto (COP)</div><input class="amountin" data-f="amount" data-money inputmode="numeric" placeholder="$ 0" value="${fmtN(d.amount)}"></div>
+      <div style="text-align:center"><div class="muted small">Monto (COP)</div><input class="amountin" data-f="amount" data-money inputmode="decimal" placeholder="$ 0" value="${fmtN(d.amount)}"></div>
       ${d.recId ? `<div class="muted small" style="text-align:center;margin-bottom:8px">Pago de: ${esc((S.recurring.find(r => r.id === d.recId) || {}).name || '')}</div>` : ''}
       ${f}
       ${field(accLabel, accPills('pickAcc', d.account))}
       ${d.type === 'transfer' ? field('Hacia', accPills('pickTo', d.to)) : ''}
-      ${d.type === 'debt' ? `<label class="fld"><span>De este pago, intereses (opcional)</span><input data-f="interest" data-money inputmode="numeric" placeholder="0" value="${fmtN(d.interest)}"><div class="hint">Solo el capital baja tu saldo de deuda.</div></label>` : ''}
+      ${d.type === 'debt' ? `<label class="fld"><span>De este pago, intereses (opcional)</span><input data-f="interest" data-money inputmode="decimal" placeholder="0" value="${fmtN(d.interest)}"><div class="hint">Solo el capital baja tu saldo de deuda.</div></label>` : ''}
       <div class="fld"><span>Fecha</span><div class="daterow">${pills('pickDate', [[today(), 'Hoy'], [yesterday, 'Ayer']], d.date)}<input type="date" data-f="date" value="${d.date}"></div></div>
       ${d.recId ? `<label class="fld chk"><input type="checkbox" data-f="inBalance" ${d.inBalance ? 'checked' : ''}><span>Ya está descontado de mi saldo<div class="hint">Márcalo si lo pagaste antes de anotar tus saldos: queda como pagado y no se resta otra vez.</div></span></label>` : ''}
       <label class="fld"><span>Nota (opcional)</span><input data-f="note" placeholder="Ej. almuerzo del trabajo" value="${esc(d.note || '')}"></label>
@@ -530,7 +585,7 @@
     const hint = f.hint ? `<div class="hint">${f.hint}</div>` : '';
     if (f.type === 'check') return `<label class="fld chk"${show}><input type="checkbox" name="${f.k}" ${val ? 'checked' : ''}><span>${f.label}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}</span></label>`;
     let inp;
-    if (f.type === 'money') inp = `<input name="${f.k}" data-money inputmode="numeric" placeholder="${f.ph || '0'}" value="${fmtN(val)}">`;
+    if (f.type === 'money') inp = `<input name="${f.k}" data-money inputmode="decimal" placeholder="${f.ph || '0'}" value="${fmtN(val)}">`;
     else if (f.type === 'number') inp = `<input name="${f.k}" inputmode="decimal" placeholder="${f.ph || ''}" value="${val == null ? '' : esc(val)}">`;
     else if (f.type === 'date') inp = `<input name="${f.k}" type="date" value="${val}">`;
     else if (f.type === 'select') inp = `<select name="${f.k}">${(f.options || []).map(o => o.g ? `<optgroup label="${esc(o.g)}">${o.opts.map(p => `<option value="${esc(p.v)}" ${p.v === val ? 'selected' : ''}>${esc(p.l)}</option>`).join('')}</optgroup>` : `<option value="${esc(o.v)}" ${o.v === val ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select>`;
@@ -584,7 +639,7 @@
   function editDebt(id, after) {
     const d = id ? S.debts.find(x => x.id === id) : null, info = d ? C.debtInfo(S, d) : null;
     const fixed = d && C.act(S.recurring).find(r => r.debtId === d.id);
-    const v = d ? Object.assign({}, d, { balance: Math.round(info.balance), cuotasLeft: info.cuotasLeft }) : { kind: 'saldo', active: true };
+    const v = d ? Object.assign({}, d, { balance: info.balance, cuotasLeft: info.cuotasLeft }) : { kind: 'saldo', active: true };
     v.payDay = fixed && fixed.active !== false ? fixed.day : null; v.payAccount = fixed ? fixed.account : defAcc();
     form({
       title: d ? 'Editar deuda' : 'Nueva deuda', values: v, after,
@@ -603,8 +658,8 @@
       onSave(o) {
         if (!o.name) return fail('Escribe el nombre');
         if (o.payDay != null && !(o.payDay >= 1 && o.payDay <= 31)) return fail('El día de pago va de 1 a 31');
-        const paid = info ? info.principal : 0, bal = o.kind === 'cuotas' ? Math.round((o.cuotasLeft || 0) * (o.cuota || 0)) : (o.balance || 0);
-        const startBalance = bal + paid;
+        const paid = info ? info.principal : 0, bal = o.kind === 'cuotas' ? C.round2((o.cuotasLeft || 0) * (o.cuota || 0)) : (o.balance || 0);
+        const startBalance = C.round2(bal + paid);
         const n = Object.assign({}, d || {}, { id: d ? d.id : C.uid(), name: o.name, kind: o.kind, rate: o.rate, shared: o.shared, active: o.active, startBalance, balAt: today(), updated: Date.now() });
         n.original = Math.max(o.original || 0, d ? d.original || 0 : 0, startBalance);
         if (o.original) n.original = Math.max(o.original, startBalance);
@@ -717,7 +772,7 @@
     });
   }
   const suField = (label, attrs) => `<label class="fld"><span>${label}</span><input ${attrs}></label>`;
-  const suMoney = attr => `${attr} data-money inputmode="numeric" placeholder="0"`;
+  const suMoney = attr => `${attr} data-money inputmode="decimal" placeholder="0"`;
   const suRow = kind => `<div class="card su-row" data-su="${kind}"><button type="button" class="su-x" data-act="suRemove" aria-label="Quitar">✕</button>` + (kind === 'pocket'
     ? suField('Nombre del bolsillo', 'data-su-f="name" placeholder="Ej. Vacaciones"') +
       `<label class="fld"><span>¿De qué cuenta es?</span><select data-su-f="parent">${accs().filter(a => a.kind === 'bank').map(a => `<option value="${esc(a.id)}">${esc(a.icon)} ${esc(a.name)}</option>`).join('')}</select></label>` +
@@ -789,7 +844,7 @@
     ds.forEach(d => {
       const i = infos[d.id];
       if (d.kind === 'cuotas') { v['c_' + d.id] = i.cuotasLeft; fields.push({ k: 'c_' + d.id, label: `${esc(d.name)} · cuotas restantes (cuota ${M(d.cuota)})`, type: 'number' }); }
-      else { v['b_' + d.id] = Math.round(i.balance); fields.push({ k: 'b_' + d.id, label: `${esc(d.name)} · saldo actual${d.rate != null ? ' (' + d.rate + '% EA)' : ''}`, type: 'money' }); }
+      else { v['b_' + d.id] = i.balance; fields.push({ k: 'b_' + d.id, label: `${esc(d.name)} · saldo actual${d.rate != null ? ' (' + d.rate + '% EA)' : ''}`, type: 'money' }); }
       v['r_' + d.id] = d.rate; fields.push({ k: 'r_' + d.id, label: `Tasa EA % de ${esc(d.name)}`, type: 'number', ph: 'opcional' });
     });
     form({
@@ -797,8 +852,8 @@
       intro: 'Mira el saldo real en cada app o extracto. Si cambió por intereses, abonos o compras, ajústalo aquí; los pagos que registres desde la app lo siguen bajando.',
       onSave(o) {
         ds.forEach(d => {
-          const i = infos[d.id], nb = d.kind === 'cuotas' ? Math.round((o['c_' + d.id] || 0) * d.cuota) : (o['b_' + d.id] || 0);
-          d.startBalance = nb + i.principal; d.original = Math.max(d.original || 0, d.startBalance);
+          const i = infos[d.id], nb = d.kind === 'cuotas' ? C.round2((o['c_' + d.id] || 0) * d.cuota) : (o['b_' + d.id] || 0);
+          d.startBalance = C.round2(nb + i.principal); d.original = Math.max(d.original || 0, d.startBalance);
           if (o['r_' + d.id] != null) d.rate = o['r_' + d.id];
           d.balAt = today(); d.updated = Date.now();
         });
@@ -835,17 +890,17 @@
   // ---------- cuadre ----------
   function openCuadre() {
     const b = C.balances(S);
-    sheet(`<h2>Cuadre de saldos</h2><p class="muted small" style="margin-top:-4px">Escribe el saldo real que ves hoy. Para el banco usa el saldo de la app (los bolsillos se cuentan aparte).</p>${accs().map(a => `<div class="card"><div class="row sp"><b>${esc(a.icon)} ${esc(a.name)}</b><span class="muted small">calculado</span></div><div class="money" style="font-size:26px;font-weight:750">${M(b[a.id])}</div><label class="fld" style="margin-top:8px"><span>Saldo real hoy</span><input data-money data-cu="${a.id}" inputmode="numeric" placeholder="${fmtN(Math.max(0, b[a.id]))}"></label><div class="small" id="cu_${a.id}"></div></div>`).join('')}`);
+    sheet(`<h2>Cuadre de saldos</h2><p class="muted small" style="margin-top:-4px">Escribe el saldo real que ves hoy. Para el banco usa el saldo de la app (los bolsillos se cuentan aparte).</p>${accs().map(a => `<div class="card"><div class="row sp"><b>${esc(a.icon)} ${esc(a.name)}</b><span class="muted small">calculado</span></div><div class="money" style="font-size:26px;font-weight:750">${M(b[a.id])}</div><label class="fld" style="margin-top:8px"><span>Saldo real hoy</span><input data-money data-cu="${a.id}" inputmode="decimal" placeholder="${fmtN(Math.max(0, b[a.id]))}"></label><div class="small" id="cu_${a.id}"></div></div>`).join('')}`);
   }
   function cuDiff(id) {
     const el = $(`[data-cu="${id}"]`), out = $('#cu_' + id), b = C.balances(S)[id];
     if (!el.value) { out.innerHTML = ''; return; }
-    const real = parseM(el.value), diff = real - b;
+    const real = parseM(el.value), diff = C.round2(real - b);
     out.innerHTML = diff === 0 ? '<div style="color:var(--ok);font-weight:650">✓ Cuadrado</div><button class="btn sm primary" data-act="cuDo" data-id="' + id + '" style="margin-top:8px">Confirmar cuadre</button>'
       : `<div style="color:${diff < 0 ? 'var(--dg)' : 'var(--wn)'};font-weight:650">${diff < 0 ? 'Faltan por registrar ' + M(-diff) + ' en gastos' : 'Sobran ' + M(diff) + ': ¿ingreso sin registrar o gasto de más?'}</div><div class="row" style="margin-top:8px;flex-wrap:wrap">${diff < 0 ? `<button class="btn sm primary" data-act="cuExp" data-id="${id}" data-d="${-diff}">Registrar gasto faltante</button>` : ''}<button class="btn sm" data-act="cuDo" data-id="${id}">Ajustar saldo</button></div>`;
   }
   function cuDo(id) {
-    const real = parseM($(`[data-cu="${id}"]`).value), comp = C.balances(S)[id], diff = real - comp;
+    const real = parseM($(`[data-cu="${id}"]`).value), comp = C.balances(S)[id], diff = C.round2(real - comp);
     S.cuadres.push({ id: C.uid(), date: today(), account: id, computed: comp, real, diff, updated: Date.now() });
     if (diff !== 0) S.tx.push({ id: C.uid(), type: 'adjust', date: today(), amount: diff, account: id, note: 'Ajuste de cuadre', updated: Date.now() });
     save(); closeSheet(); toast(diff === 0 ? 'Cuadre confirmado ✓' : `Saldo ajustado en ${M(diff)}`);
@@ -980,7 +1035,7 @@
       ? ['Ábrela en <b>Chrome</b> (no dentro de WhatsApp).', 'Toca <b>⋮</b> → <b>Agregar a pantalla de inicio</b>.', 'Elige <b>Instalar</b> y espera a que termine.', 'Usa los mismos datos que ves en Chrome.']
       : ['Ábrela en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).', 'Toca el botón Compartir ⬆︎.', '“Agregar a pantalla de inicio”.', 'Pon tus datos en la app instalada: guarda aparte de Safari.'];
     sheet(`<h2>Ayuda</h2><div class="card"><b>Instalarla en tu ${isAndroid() ? 'Android' : 'iPhone'}</b><ol class="small" style="padding-left:18px;margin:8px 0 0">${steps.map(s => `<li>${s}</li>`).join('')}</ol></div>
-    <div class="card"><b>Dónde está cada cosa</b><div class="small" style="margin-top:6px">• <b>Hoy:</b> tus saldos, alertas y pagos cercanos.<br>• <b>Movimientos:</b> en qué se va la plata y el detalle.<br>• <b>＋:</b> registrar gasto, ingreso, transferencia o pago de deuda.<br>• <b>Plan:</b> si te alcanza hasta fin de ciclo y cómo van las deudas.<br>• <b>Configurar:</b> pagos fijos, bolsillos, deudas, cuentas, favoritos, categorías, colores y herramientas.</div></div>
+    <div class="card"><b>Dónde está cada cosa</b><div class="small" style="margin-top:6px">• <b>Hoy:</b> tus saldos, alertas y pagos cercanos.<br>• <b>Movimientos:</b> en qué se va la plata y el detalle.<br>• <b>＋:</b> registrar gasto, ingreso, transferencia o pago de deuda.<br>• <b>Plan:</b> si te alcanza hasta fin de ciclo, cómo van las deudas y qué pasa si abonas de más.<br>• <b>Configurar:</b> pagos fijos, bolsillos, deudas, cuentas, favoritos, categorías, colores y herramientas.</div></div>
     <div class="card"><b>Rutina sugerida</b><div class="small" style="margin-top:6px">• Gastos pequeños: ＋ y un favorito (2 toques).<br>• Pagos grandes: ＋ y adjunta el pantallazo del comprobante.<br>• Cada semana: Configurar → Cuadre.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.<br>• Cuando quieras trabajar con Claude: Configurar → Exportar.</div></div>
     <div class="card"><b>Alertas automáticas</b><div class="small" style="margin-top:6px">Al guardar un gasto, la app te avisa antes si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.</div></div>`);
   }
@@ -1064,6 +1119,7 @@
     shareSumFile: () => shareFile('Resumen_para_Claude-' + today() + '.md', C.exportSummary(S, today()), 'text/markdown'),
     exP: d => { exP = d.v; exportSheet(); },
     debtsUpdate, adjust: adjustSheet, adjCalc,
+    simOpen: () => { sim = { id: null, extra: 0, once: 0 }; simSheet(); }, simPick: d => { sim.id = d.v; simSheet(); }, simFix: d => editDebt(d.id, simSheet),
     drive: openDrive, driveOff: () => { Sync.disconnect(); openDrive(); render(); },
     syncNow: () => doSync(true),
     quickSync: () => doSync(true),
@@ -1102,9 +1158,10 @@
   });
   document.addEventListener('input', e => {
     const el = e.target;
-    if (el.matches('[data-money]')) { const n = parseM(el.value); el.value = n ? fmtN(n) : ''; }
+    if (el.matches('[data-money]')) el.value = typedMoney(el, e.inputType || '', e.data);
     if (el.id === 'mvq') { mv.q = el.value; $('#mvres').innerHTML = listResults(); return; }
     if (el.dataset.cu) return cuDiff(el.dataset.cu);
+    if (el.dataset.sim) { sim[el.dataset.sim] = parseM(el.value); return simDraw(); }
     if (D && el.dataset.f) {
       const f = el.dataset.f; D[f] = el.type === 'checkbox' ? el.checked : el.matches('[data-money]') ? parseM(el.value) : el.value;
       if (el.type === 'checkbox') D._warn = null;
