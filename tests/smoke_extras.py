@@ -4,6 +4,7 @@ Google se simula por completo: ninguna prueba sale a internet ni usa cuentas rea
 Las ejecuta tests/smoke.py.
 """
 import datetime
+import base64
 import json
 import re
 from urllib.parse import parse_qs, unquote, urlparse
@@ -124,7 +125,7 @@ def test_drive_sincroniza_y_recupera(p, browsers, url):
     # al reabrir sin permiso vigente NO se abre la ventana de Google; hay un botón para tocar
     page.evaluate("sessionStorage.clear()")
     page.reload()
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     spend(page, 1000)
     page.wait_for_timeout(2000)
     assert page.evaluate("window.__gis") == 0, "se pidió permiso sin que el usuario tocara nada"
@@ -218,13 +219,13 @@ def test_dos_copias_abiertas_no_se_pisan(p, browsers, url):
     second = ctx.new_page()
     errors2 = watch(second)
     second.goto(url)
-    second.wait_for_function("window.MC_BOOTED")
+    second.wait_for_function("() => window.MC_BOOTED")
     spend(first, 1111)
-    second.wait_for_function("window.__app.S.tx.length === 1")  # se entera solo
+    second.wait_for_function("() => window.__app.S.tx.length === 1")  # se entera solo
     spend(second, 2222)
-    first.wait_for_function("window.__app.S.tx.length === 2")
+    first.wait_for_function("() => window.__app.S.tx.length === 2")
     first.reload()
-    first.wait_for_function("window.MC_BOOTED")
+    first.wait_for_function("() => window.MC_BOOTED")
     assert sorted(t["amount"] for t in state(first)["tx"]) == [1111, 2222]
     assert not errors and not errors2, errors + errors2
     ctx.close()
@@ -255,6 +256,93 @@ def test_ajuste_de_cuadre_y_buscador(p, browsers, url):
     expect(page.locator("#mvres")).to_contain_text("No hay movimientos")
     assert not errors, errors
     ctx.close()
+
+
+def test_atras_cierra_la_ventana(p, browsers, url):
+    ctx = iphone(p, browsers["chromium"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    for _ in range(2):  # también después de haber cerrado con la X
+        page.click("#tabbar [data-act=new]")
+        page.go_back()
+        expect(page.locator("#sheet")).to_have_count(0)
+        expect(page.locator(".hero")).to_be_visible()
+        page.click("#tabbar [data-act=new]")
+        close_sheet(page)
+        page.wait_for_timeout(200)
+    # cerrar una ventana para abrir otra deja una sola entrada: un "atrás" la cierra
+    create(page, "debt")
+    page.fill("#gform [name=name]", "Moto")
+    page.fill("#gform [name=balance]", "1000")
+    page.click("[data-act=formSave]")
+    expect(page.locator("#sheet")).to_contain_text("Moto")
+    page.wait_for_timeout(200)
+    page.go_back()
+    expect(page.locator("#sheet")).to_have_count(0)
+    expect(page.locator("#app h1")).to_have_text("Configurar")
+    assert not errors, errors
+    ctx.close()
+
+
+def test_politica_de_seguridad(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)  # la app completa arranca con la política activa
+    spend(page, 1000)
+    for tab in ("mov", "plan", "more", "home"):
+        page.click(f"#tabbar [data-t={tab}]")
+    assert "Bloqueado" not in page.evaluate("mcErrors.text()")
+    # código metido en el contenido no se ejecuta, y queda anotado
+    page.evaluate("document.body.insertAdjacentHTML('beforeend', '<img src=x onerror=\"window.pwned=1\">')")
+    page.wait_for_function("() => mcErrors.text().includes('Bloqueado por seguridad')")
+    assert not page.evaluate("!!window.pwned")
+    ctx.close()
+
+
+def test_respaldo_con_fotos(p, browsers, url):
+    # en Chromium: el WebKit de pruebas no guarda imágenes en sesiones temporales
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    ctx = iphone(p, browsers["chromium"], service_workers="block", accept_downloads=True)
+    ctx.add_init_script("Object.defineProperty(navigator, 'canShare', { value: undefined })")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.click("#tabbar [data-act=new]")
+    page.fill(".amountin", "70000")
+    page.set_input_files("#rfile", files=[{"name": "r.png", "mimeType": "image/png", "buffer": png}])
+    expect(page.locator("#rthumb img")).to_be_visible()
+    page.click("[data-act=txSave]")
+    if page.locator("[data-act=txForce]").count():
+        page.click("[data-act=txForce]")
+    expect(page.locator("#sheet")).to_have_count(0)
+    open_more(page, "exportar")
+    page.click("[data-act=fullBackup]")
+    expect(page.locator("#sheet")).to_contain_text("1 comprobante")
+    with page.expect_download() as download:
+        page.click("[data-act=sendFull]")
+    path = download.value.path()
+    data = json.loads(open(path, encoding="utf-8").read())
+    assert len(data["receipts"]) == 1
+    saved = open(path, "rb").read()
+    ctx.close()
+
+    # teléfono nuevo: vuelven los movimientos y la foto
+    new = iphone(p, browsers["chromium"], service_workers="block")
+    page = new.new_page()
+    page.goto(url)
+    welcome(page)
+    page.set_input_files("#impfile", files=[{"name": "respaldo.json", "mimeType": "application/json", "buffer": saved}])
+    expect(page.locator("#toast")).to_contain_text("1 foto")
+    page.click(f"[data-act=openTx][data-id='{data['tx'][0]['id']}']")
+    expect(page.locator("#rthumb img")).to_be_visible()
+    assert "receipts" not in state(page)
+    assert not errors, errors
+    new.close()
 
 
 def test_drive_sin_conexion(p, browsers, url):
@@ -582,12 +670,12 @@ def test_apariencia(p, browsers, url):
     assert look() == ["light", "oceano", "rgb(238, 242, 247)", "#eef2f7"], look()
     expect(page.locator("[data-act=setPalette][data-k=oceano]")).to_have_class(re.compile(r"\bon\b"))
     page.reload()
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     assert look()[:2] == ["light", "oceano"], look()  # se recuerda
     page.click("#tabbar [data-t=more]")
     page.click("[data-act=setMode][data-k=auto]")
     page.emulate_media(color_scheme="light")
-    page.wait_for_function("document.documentElement.dataset.mode === 'light'")
+    page.wait_for_function("() => document.documentElement.dataset.mode === 'light'")
     assert not errors, errors
     ctx.close()
 
@@ -859,19 +947,19 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
     page.goto(url)
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     save = "async patch => { const S = window.__app.S; Object.assign(S, patch); S.accounts.push({ id: 'vieja', name: 'Cuenta vieja', kind: 'pocket', opening: 0 }); await Store.save(S); }"
     page.evaluate(save, {"v": 1})  # primera versión, sin configurar
     page.reload()
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     assert "Cuenta vieja" not in [a["name"] for a in state(page)["accounts"]]
     page.evaluate(save, {"v": 1, "setupDone": True, "setupDate": str(TODAY)})  # ya configurada: no se toca
     page.reload()
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     assert "Cuenta vieja" in [a["name"] for a in state(page)["accounts"]]
     ctx.close()
 
 
-TESTS = [test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

@@ -158,12 +158,23 @@
     const info = debtInfo(state, d);
     return info.original > 0 && info.balance <= 0;
   }
+  /* Pago hecho antes de que empezara el ciclo (p. ej. antes de registrar el salario) para un vencimiento de este
+     ciclo. Cuenta si fue en los 15 días previos al vencimiento y el del mes anterior ya tenía otro pago (o era de
+     antes de usar la app): así un pago atrasado del mes anterior no se toma como el de este. */
+  function paidEarly(state, r, due, cy) {
+    const pays = live(state).filter(t => t.recId === r.id);
+    const p = pays.filter(t => t.date < cy.start && diffDays(t.date, due) <= 15).sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (!p) return null;
+    const q = parse(due), before = mkDate(q.y, q.m - 1, r.day);
+    if (state.setupDate && before < state.setupDate) return p;
+    return pays.some(t => t !== p && t.date <= p.date && Math.abs(diffDays(before, t.date)) <= 20) ? p : null;
+  }
   function obligations(state, today) {
     const cy = cycleOf(state, today);
     const txs = live(state).filter(t => t.date >= cy.start && t.date <= cy.end);
     return act(state.recurring).filter(r => r.active !== false).map(r => {
       const due = dueInCycle(r.day, cy); if (!due) return null;
-      const paidTx = txs.find(t => t.recId === r.id);
+      const paidTx = txs.find(t => t.recId === r.id) || paidEarly(state, r, due, cy);
       if (!paidTx && settled(state, r)) return null;
       if (!paidTx && state.setupDate && due < state.setupDate) return null; // vencía antes de usar la app
       const daysTo = diffDays(today, due);
@@ -664,6 +675,12 @@
     return out;
   }
 
+  // Comprobante guardado dentro de un respaldo: devuelve su contenido base64, o null si no es de fiar.
+  function receiptData(id, url) {
+    const m = /^data:(?:image\/[a-z+.-]+|application\/octet-stream);base64,([A-Za-z0-9+/]+={0,2})$/.exec(typeof url === 'string' ? url : '');
+    return /^rc_[a-z0-9]+$/i.test(id) && m ? m[1] : null;
+  }
+
   // ---------- exportación para Claude ----------
   const mdEsc = s => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\n/g, ' ');
   const mdTable = (h, rows) => '| ' + h.join(' | ') + ' |\n|' + h.map(() => '---').join('|') + '|\n' + rows.map(r => '| ' + r.map(mdEsc).join(' | ') + ' |').join('\n');
@@ -728,5 +745,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, spendKey, spending, upcoming, monthsToFree };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree };
 });

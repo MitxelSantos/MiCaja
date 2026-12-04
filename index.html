@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<!-- Solo se ejecuta el código de la propia app (y el ingreso de Google). Las huellas las escribe "npm run version". -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-UNy8qAPKHR91sGb2QgBsnScQoHksaqzXUbuOPublQgU=' 'sha256-GD2huglkWTy52QiXAWi90TbIiEzULMLnCT6ZbGVlZ1U=' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Mi Caja</title>
 <meta name="theme-color" content="#f3f0e8">
@@ -71,6 +73,8 @@
     }
     report((e.message || 'Error desconocido') + (e.filename ? ' — ' + e.filename.split(/[?#]/)[0].split('/').pop() + ':' + e.lineno + ':' + e.colno : ''));
   }, true);
+  // Si la política de seguridad bloquea algo (por ejemplo el ingreso de Google), queda anotado qué fue.
+  document.addEventListener('securitypolicyviolation', function (e) { log('Bloqueado por seguridad: ' + e.violatedDirective + ' · ' + String(e.blockedURI).split(/[?#]/)[0]); });
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason; report('Error: ' + ((r && (r.message || r.name)) || r)); });
   window.addEventListener('load', function () { setTimeout(function () { if (!window.MC_BOOTED) report('La app no terminó de arrancar.'); }, 15000); });
 })();

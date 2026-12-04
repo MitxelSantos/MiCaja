@@ -422,4 +422,27 @@ t('CSV: un texto que parece fórmula no se ejecuta en Excel; los montos negativo
   const csv = Core.exportCSV(s);
   assert.ok(csv.includes(`"'=1+1"`) && csv.includes('"-500"'));
 });
+t('un fijo pagado antes del salario queda pagado en el ciclo nuevo', () => {
+  const s = base(); s.settings.payday = 0; s.setupDate = '2026-10-01';
+  s.recurring = [{ id: 'r', name: 'Arriendo', amount: 100, day: 5, account: 'bank', active: true }];
+  const pay = date => tx({ type: 'expense', recId: 'r', account: 'bank', amount: 100, group: 'surv', cat: 'vivienda', date });
+  const salary = date => tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1000, date });
+  s.tx = [salary('2026-10-30'), pay('2026-11-03'), pay('2026-11-28'), salary('2026-11-30')];
+  assert.strictEqual(Core.obligations(s, '2026-12-01')[0].status, 'paid');
+  // un único pago atrasado de noviembre no se toma como el de diciembre
+  s.tx = [salary('2026-10-30'), pay('2026-11-25'), salary('2026-11-30')];
+  assert.notStrictEqual(Core.obligations(s, '2026-12-01')[0].status, 'paid');
+  // pagado mucho antes del vencimiento: no cuenta
+  s.tx = [salary('2026-10-30'), pay('2026-11-03'), salary('2026-11-30')];
+  assert.notStrictEqual(Core.obligations(s, '2026-12-01')[0].status, 'paid');
+  // primer mes de uso: no hay vencimiento anterior que cubrir
+  s.setupDate = '2026-11-20'; s.tx = [pay('2026-11-28'), salary('2026-11-30')];
+  assert.strictEqual(Core.obligations(s, '2026-12-01')[0].status, 'paid');
+});
+t('comprobantes de un respaldo: solo imágenes en base64 con identificador propio', () => {
+  assert.strictEqual(Core.receiptData('rc_abc1', 'data:image/jpeg;base64,QUJD'), 'QUJD');
+  assert.strictEqual(Core.receiptData('rc_abc1', 'data:application/octet-stream;base64,QUI='), 'QUI=');
+  for (const [id, url] of [['x', 'data:image/jpeg;base64,QUJD'], ['rc_a', 'data:text/html;base64,QUJD'], ['rc_a', 'https://ejemplo.com/a.jpg'], ['rc_a', 7]])
+    assert.strictEqual(Core.receiptData(id, url), null);
+});
 console.log(`\n${n} pruebas OK`);

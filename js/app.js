@@ -76,17 +76,34 @@
   const fail = msg => { toast(msg); return false; }; // validación: el formulario queda abierto
 
   // ---------- hojas (sheets) ----------
+  /* "Atrás" en Android (o deslizar en el navegador) cierra la ventana abierta en vez de salir de la app:
+     al abrirla se agrega una entrada al historial y se quita al cerrarla desde la app. */
+  let backEntry = false, skipPop = false;
+  const addBackEntry = () => { history.pushState({ mc: 1 }, ''); backEntry = true; };
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  if (history.state && history.state.mc) history.replaceState(null, '');
+  window.addEventListener('popstate', () => {
+    if (skipPop) { skipPop = false; if ($('#sheet') && !(history.state && history.state.mc)) addBackEntry(); return; }
+    const img = $('#viewimg'); if (img) { img.remove(); if (backEntry) addBackEntry(); return; }
+    if (backEntry) { backEntry = false; removeSheet(); }
+  });
   function sheet(html) {
     const old = $('#sheet'); if (old) old.remove();
     const w = document.createElement('div'); w.id = 'sheet';
     w.innerHTML = `<div class="scrim" data-act="closeSheet"></div><div class="panel"><div class="grab"></div><button class="x" data-act="closeSheet" aria-label="Cerrar">✕</button>${html}</div>`;
     document.body.appendChild(w); document.body.classList.add('noscroll');
     requestAnimationFrame(() => w.classList.add('open'));
+    if (!backEntry) addBackEntry();
     return $('.panel', w);
   }
-  function closeSheet() { const w = $('#sheet'); if (w) w.remove(); document.body.classList.remove('noscroll'); D = null; G = null; }
+  function removeSheet() { const w = $('#sheet'); if (w) w.remove(); document.body.classList.remove('noscroll'); D = null; G = null; }
+  function closeSheet() {
+    removeSheet();
+    // se espera un instante: a veces se cierra una para abrir otra enseguida
+    if (backEntry) setTimeout(() => { if (backEntry && !$('#sheet')) { backEntry = false; skipPop = true; history.back(); } }, 0);
+  }
   function viewImg(url) {
-    const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:90;background:#000e;display:grid;place-items:center;padding:16px';
+    const o = document.createElement('div'); o.id = 'viewimg'; o.style.cssText = 'position:fixed;inset:0;z-index:90;background:#000e;display:grid;place-items:center;padding:16px';
     o.innerHTML = `<img src="${url}" style="max-width:100%;max-height:100%;border-radius:12px">`; o.onclick = () => o.remove(); document.body.appendChild(o);
   }
 
@@ -522,7 +539,7 @@
   }
   function form(cfg) {
     G = cfg; const v = cfg.values || {};
-    sheet(`<h2>${cfg.title}</h2>${cfg.intro ? `<p class="muted small" style="margin-top:-4px">${cfg.intro}</p>` : ''}<form id="gform" onsubmit="return false">${cfg.fields.map(f => fieldHtml(f, v)).join('')}</form><div class="row actions">${cfg.onDelete ? '<button class="btn ghost danger" data-act="formDelete">Eliminar</button>' : ''}<button class="btn primary" data-act="formSave">${cfg.saveLabel || 'Guardar'}</button></div>`);
+    sheet(`<h2>${cfg.title}</h2>${cfg.intro ? `<p class="muted small" style="margin-top:-4px">${cfg.intro}</p>` : ''}<form id="gform">${cfg.fields.map(f => fieldHtml(f, v)).join('')}</form><div class="row actions">${cfg.onDelete ? '<button class="btn ghost danger" data-act="formDelete">Eliminar</button>' : ''}<button class="btn primary" data-act="formSave">${cfg.saveLabel || 'Guardar'}</button></div>`);
     showIfs();
   }
   function readForm() {
@@ -849,8 +866,9 @@
     <div class="g2" style="margin-bottom:8px"><button class="btn" data-act="shareCsv">Movimientos (${n}) .csv</button><button class="btn" data-act="shareDebts">Deudas + fijos .csv</button></div>
     <p class="muted small">${isIOS() ? 'En el iPhone: Compartir → <b>Guardar en Archivos</b> (o directo a Drive).' : 'El archivo se comparte o queda en <b>Descargas</b>.'} Los CSV usan “;” y abren bien en Excel en español.</p>
     <h3>Respaldo completo</h3>
-    <p class="muted small">Incluye todos tus movimientos, pero no las fotos de comprobantes (esas se guardan en Drive).</p>
+    <p class="muted small">El respaldo JSON incluye tus movimientos. “Con fotos” agrega los comprobantes y pesa más. No lleva contraseña: guárdalo en un sitio privado.</p>
     <div class="g2" style="margin-bottom:12px"><button class="btn" data-act="shareJson">Respaldo JSON</button><label class="btn" style="text-align:center">Importar respaldo<input type="file" accept="application/json,.json" hidden id="impfile"></label></div>
+    ${C.live(S).some(t => t.receipt) ? '<button class="btn block" data-act="fullBackup" style="margin-bottom:12px">📎 Respaldo con fotos</button>' : ''}
     <p class="muted small">Con Google Drive conectado, <b>movimientos.csv, deudas.csv, fijos.csv</b> y el resumen se actualizan solos en la carpeta “Mi Caja”.</p>
     <h3>Vista previa del resumen</h3><pre class="sum">${esc(md)}</pre>`);
   }
@@ -866,6 +884,37 @@
     if (!await shareFile('micaja-respaldo-' + today() + '.json', JSON.stringify(S), 'application/json')) return;
     try { localStorage.setItem('mc_backup', String(Date.now())); } catch (e) { }
     render();
+  }
+  const toDataURL = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => rej(f.error); f.readAsDataURL(blob); });
+  // En dos pasos: el iPhone solo deja compartir justo después de un toque, y leer las fotos tarda.
+  let fullFile = null;
+  async function fullBackup() {
+    const receipts = {}; let missing = 0;
+    for (const id of new Set(C.live(S).map(t => t.receipt).filter(Boolean))) {
+      const blob = await Store.getReceipt(id).catch(() => null);
+      if (blob) receipts[id] = await toDataURL(blob); else missing++;
+    }
+    fullFile = JSON.stringify(Object.assign({}, S, { receipts }));
+    const n = Object.keys(receipts).length;
+    sheet(`<h2>Respaldo con fotos</h2><p class="muted">Listo: ${n} ${n === 1 ? 'comprobante' : 'comprobantes'} · ${(fullFile.length / 1048576).toFixed(1).replace('.', ',')} MB.</p>
+      ${missing ? `<p class="muted small">${missing} no están en este teléfono (sincroniza con Drive para bajarlos).</p>` : ''}
+      <button class="btn primary block" data-act="sendFull">Guardar archivo</button>`);
+  }
+  async function sendFull() {
+    if (!await shareFile('micaja-respaldo-con-fotos-' + today() + '.json', fullFile, 'application/json')) return;
+    try { localStorage.setItem('mc_backup', String(Date.now())); } catch (e) { }
+    fullFile = null; closeSheet(); render();
+  }
+  async function restoreBackup(file) {
+    const j = JSON.parse(await file.text());
+    if (!Array.isArray(j.tx)) throw new Error('sin movimientos');
+    let photos = 0;
+    for (const [id, url] of Object.entries(j.receipts || {})) {
+      const b64 = C.receiptData(id, url);
+      if (b64) { await Store.putReceipt(id, new Blob([Uint8Array.from(atob(b64), ch => ch.charCodeAt(0))], { type: 'image/jpeg' })); photos++; }
+    }
+    S = C.mergeStates(S, j); save(); closeSheet();
+    toast('Respaldo importado y fusionado ✓' + (photos ? ` · ${photos} ${photos === 1 ? 'foto' : 'fotos'}` : ''));
   }
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); } catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
@@ -1009,7 +1058,7 @@
     cuadre: openCuadre, cuDo: d => cuDo(d.id), cuExp: d => { closeSheet(); openTx(null, { type: 'expense', amount: Number(d.d), account: d.id, group: 'life', cat: 'otros', note: 'Gasto sin registrar (cuadre)' }); },
     exportar: exportSheet, copySum: () => copyText(C.exportSummary(S, today())),
     shareSum: async () => { const t = C.exportSummary(S, today()); try { if (navigator.share) return await navigator.share({ title: 'Resumen Mi Caja', text: t }); } catch (e) { if (e.name === 'AbortError') return; } copyText(t); },
-    shareJson: shareBackup,
+    shareJson: shareBackup, fullBackup, sendFull,
     shareCsv: () => shareFile('micaja-movimientos-' + today() + '.csv', csvText(C.exportCSV(S, Object.assign({ sep: ';' }, csvRange()))), 'text/csv'),
     shareDebts: () => shareFiles([{ name: 'micaja-deudas-' + today() + '.csv', text: csvText(C.exportDebtsCSV(S, ';')), type: 'text/csv' }, { name: 'micaja-fijos-' + today() + '.csv', text: csvText(C.exportFixedCSV(S, ';')), type: 'text/csv' }]),
     shareSumFile: () => shareFile('Resumen_para_Claude-' + today() + '.md', C.exportSummary(S, today()), 'text/markdown'),
@@ -1024,7 +1073,7 @@
     importar: () => { D = null; G = null; Importer.open({ Core: C, defaultAccount: defAcc(), state: () => S, sheet, closeSheet, save, toast, esc }); },
     snoozeBackup: () => { try { localStorage.setItem('mc_snooze', String(Date.now() + 2 * 86400000)); } catch (e) { } render(); },
     security: securitySheet, pinSave, lockOff: () => { if (confirm('¿Quitar el bloqueo?')) { Lock.disable(); render(); securitySheet(); } },
-    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast(Lock.bio + ' activado ✓'); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast(`No se activó ${Lock.bio}. ` + (isIOS() ? 'Revisa que el Llavero de iCloud (Contraseñas) esté activado.' : 'Revisa que el teléfono tenga bloqueo de pantalla con huella.')); }),
+    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast(Lock.bio + (isIOS() ? ' activado ✓' : ' activada ✓')); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast(`No se activó ${Lock.bio}. ` + (isIOS() ? 'Revisa que el Llavero de iCloud (Contraseñas) esté activado.' : 'Revisa que el teléfono tenga bloqueo de pantalla con huella.')); }),
     faceOff: () => { Lock.removeFace(); render(); securitySheet(); },
     txRepeat: () => { D = Object.assign({}, D, { id: undefined, date: today(), receipt: undefined, recId: undefined, inBalance: false, _blob: null, _warn: null }); drawTx(); toast('Copia para hoy: revisa y guarda'); },
     help: helpSheet, setup: setupSheet, suSave, suGoogle, suSkip,
@@ -1069,10 +1118,11 @@
     if (el.id === 'gcid') { Sync.setClientId(el.value); return Sync.prepare(); }
     if (el.id === 'gmethod') { Sync.setMethod(el.value); Sync.prepare(); return; }
     if (el.id === 'rfile' && el.files[0]) { try { D._blob = await compress(el.files[0]); D._rm = false; drawTx(); } catch (err) { toast('No pude leer la imagen'); } return; }
-    if (el.id === 'impfile' && el.files[0]) { try { const j = JSON.parse(await el.files[0].text()); if (!Array.isArray(j.tx)) throw 0; S = C.mergeStates(S, j); save(); closeSheet(); toast('Respaldo importado y fusionado ✓'); } catch (err) { toast('Archivo no válido'); } return; }
+    if (el.id === 'impfile' && el.files[0]) { try { await restoreBackup(el.files[0]); } catch (err) { toast('Archivo no válido'); } return; }
     if (D && el.dataset.f === 'date') { D.date = el.value; $$('[data-act=pickDate]').forEach(b => b.classList.toggle('on', b.dataset.v === D.date)); }
     if (G) showIfs();
   });
+  document.addEventListener('submit', e => e.preventDefault()); // “Intro” no recarga la página
   document.addEventListener('pointerdown', paceTouch);
   document.addEventListener('pointermove', paceTouch);
   async function loadImage(file) {

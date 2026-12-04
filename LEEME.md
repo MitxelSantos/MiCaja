@@ -111,6 +111,9 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Alertas:** al guardar un gasto se avisa si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.
 - **Aviso de respaldo** en Hoy si pasan 7 días sin respaldar ni sincronizar.
 - **Repetir hoy:** abre un movimiento y cópialo con la fecha actual.
+- **Respaldo con fotos:** **Configurar → Exportar → Respaldo con fotos** incluye los comprobantes. El archivo no lleva contraseña.
+- **Fijo pagado antes del salario:** cuenta para el ciclo nuevo si lo pagaste hasta 15 días antes del vencimiento y el mes anterior ya estaba pagado.
+- **Seguridad:** la app solo ejecuta su propio código y el ingreso de Google. El PIN tapa la pantalla; no cifra los datos.
 
 ## Publicar un cambio
 

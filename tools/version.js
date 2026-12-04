@@ -11,6 +11,15 @@ function assets() {
   const m = read('sw.js').toString().match(/const ASSETS = \[([^\]]*)\]/);
   return m[1].match(/'[^']*'/g).map(s => s.slice(1, -1)).filter(f => f !== './');
 }
+// La política de seguridad de index.html solo deja correr los scripts en línea cuya huella esté anotada.
+function inlineHashes(html) {
+  return [...html.replace(/\r\n/g, '\n').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => "'sha256-" + crypto.createHash('sha256').update(m[1]).digest('base64') + "'");
+}
+function syncCsp() {
+  const html = read('index.html').toString();
+  const next = html.replace(/(script-src 'self')(?: 'sha256-[^']*')*/, (_, head) => [head].concat(inlineHashes(html)).join(' '));
+  if (next !== html) fs.writeFileSync(path.join(root, 'index.html'), next);
+}
 function contentHash() {
   const h = crypto.createHash('sha1');
   const files = assets().filter(f => f !== 'js/version.js').concat('sw.js');
@@ -23,9 +32,10 @@ function contentHash() {
 }
 const swVersion = () => read('sw.js').toString().match(/const VERSION = '([^']*)';/)[1];
 
-module.exports = { assets, contentHash, swVersion };
+module.exports = { assets, contentHash, swVersion, inlineHashes };
 
 if (require.main === module) {
+  syncCsp();
   const hash = contentHash();
   if (swVersion().endsWith('-' + hash)) return console.log('Versión al día: ' + swVersion());
   const d = new Date(), p = n => String(n).padStart(2, '0');

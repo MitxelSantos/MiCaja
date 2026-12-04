@@ -96,7 +96,7 @@ def test_flujo_diario(p, webkit, url):
     # los datos sobreviven a recargar
     total = state(page)["tx"]
     page.reload()
-    page.wait_for_function("window.MC_BOOTED")
+    page.wait_for_function("() => window.MC_BOOTED")
     assert len(state(page)["tx"]) == len(total)
     expect(page.locator("#errpanel")).to_have_count(0)
     assert not errors, errors
@@ -206,7 +206,7 @@ def test_sin_internet_y_actualizar_app(p, chromium, url_unused):
         errors = watch(page)
         page.goto(url)
         setup(page)
-        page.wait_for_function("navigator.serviceWorker.controller !== null")
+        page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         expect(page.locator("#update")).to_have_count(0)  # primera instalación: sin aviso
 
         ctx.set_offline(True)
@@ -220,7 +220,7 @@ def test_sin_internet_y_actualizar_app(p, chromium, url_unused):
         expect(page.locator("#update")).to_be_visible(timeout=10000)
         assert page.evaluate("window.MC_VERSION") == "v-uno"  # no cambia sola
         page.click("[data-act=applyUpdate]")
-        page.wait_for_function("window.MC_VERSION === 'v-dos' && window.MC_BOOTED", timeout=10000)
+        page.wait_for_function("() => window.MC_VERSION === 'v-dos' && window.MC_BOOTED", timeout=10000)
         expect(page.locator(".hero .big")).to_have_text("$5.680.000")
         assert page.evaluate("caches.keys()") == ["micaja-v-dos"]
         assert not errors, errors
