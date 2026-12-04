@@ -209,6 +209,54 @@ def test_android_ofrece_instalar(p, browsers, url):
     ctx.close()
 
 
+def test_dos_copias_abiertas_no_se_pisan(p, browsers, url):
+    ctx = iphone(p, browsers["chromium"], service_workers="block")
+    first = ctx.new_page()
+    errors = watch(first)
+    first.goto(url)
+    setup(first)
+    second = ctx.new_page()
+    errors2 = watch(second)
+    second.goto(url)
+    second.wait_for_function("window.MC_BOOTED")
+    spend(first, 1111)
+    second.wait_for_function("window.__app.S.tx.length === 1")  # se entera solo
+    spend(second, 2222)
+    first.wait_for_function("window.__app.S.tx.length === 2")
+    first.reload()
+    first.wait_for_function("window.MC_BOOTED")
+    assert sorted(t["amount"] for t in state(first)["tx"]) == [1111, 2222]
+    assert not errors and not errors2, errors + errors2
+    ctx.close()
+
+
+def test_ajuste_de_cuadre_y_buscador(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.evaluate("() => { window.__app.S.tx.push({ id: 'aj', type: 'adjust', date: Core.todayStr(), amount: -5000, account: 'cash', updated: Date.now() }); window.__app.A.tab({ t: 'home' }); }")
+    page.click("[data-act=openTx][data-id=aj]")
+    expect(page.locator("#sheet")).to_contain_text("Ajuste de cuadre")
+    expect(page.locator(".amountin")).to_have_count(0)  # no se puede cambiar de signo
+    page.click("[data-act=txDelete]")
+    assert state(page)["tx"][0]["deleted"]
+
+    spend(page, 4000)
+    page.click("#tabbar [data-t=mov]")
+    page.click("[data-act=movTab][data-k=list]")
+    field = page.locator("#mvq")
+    field.evaluate("el => window.__field = el")
+    field.press_sequentially("4000")
+    expect(page.locator("#mvres")).to_contain_text("1 movimiento")
+    assert page.evaluate("document.activeElement === window.__field")  # el mismo campo: no se redibuja al escribir
+    field.fill("nada")
+    expect(page.locator("#mvres")).to_contain_text("No hay movimientos")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_drive_sin_conexion(p, browsers, url):
     drive = FakeDrive()
     ctx = phone_with_drive(p, browsers["chromium"], drive)
@@ -824,6 +872,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

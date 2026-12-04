@@ -150,12 +150,21 @@
   }
 
   // ---------- obligaciones, ciclo, presupuesto ----------
+  // El pago fijo de una deuda deja de pedirse cuando la deuda queda en cero, se desactiva o se elimina.
+  function settled(state, r) {
+    const d = r.debtId && (state.debts || []).find(x => x.id === r.debtId);
+    if (!d) return false;
+    if (d.deleted || d.active === false) return true;
+    const info = debtInfo(state, d);
+    return info.original > 0 && info.balance <= 0;
+  }
   function obligations(state, today) {
     const cy = cycleOf(state, today);
     const txs = live(state).filter(t => t.date >= cy.start && t.date <= cy.end);
     return act(state.recurring).filter(r => r.active !== false).map(r => {
       const due = dueInCycle(r.day, cy); if (!due) return null;
       const paidTx = txs.find(t => t.recId === r.id);
+      if (!paidTx && settled(state, r)) return null;
       if (!paidTx && state.setupDate && due < state.setupDate) return null; // vencía antes de usar la app
       const daysTo = diffDays(today, due);
       const status = paidTx ? 'paid' : daysTo < 0 ? 'overdue' : daysTo <= 3 ? 'soon' : 'pending';
@@ -319,9 +328,16 @@
   // Crea o actualiza el pago fijo mensual de una deuda.
   function setDebtPayment(state, debt, day, account) {
     const amount = debt.kind === 'cuotas' ? debt.cuota : (debt.plan || debt.min);
-    const r = (state.recurring || []).find(x => !x.deleted && x.debtId === debt.id);
-    if (!(day >= 1 && day <= 31) || !(amount > 0)) return r || null;
-    const next = { id: r ? r.id : 'r_' + debt.id, name: debt.name, amount, day: Math.round(day), account, debtId: debt.id, active: true, updated: Date.now() };
+    const mine = (state.recurring || []).filter(x => x.debtId === debt.id);
+    const live1 = mine.find(x => !x.deleted);
+    if (!day) { // sin día: el pago fijo queda pausado
+      if (live1 && live1.active !== false) { live1.active = false; live1.updated = Date.now(); }
+      return live1 || null;
+    }
+    if (!(day >= 1 && day <= 31) || !(amount > 0)) return live1 || null;
+    // si se había eliminado, se reutiliza el mismo registro en vez de crear otro con igual identificador
+    const r = live1 || mine.find(x => x.id === 'r_' + debt.id);
+    const next = { id: r ? r.id : 'r_' + debt.id, name: debt.name, amount, day: Math.round(day), account, debtId: debt.id, active: true, deleted: false, updated: Date.now() };
     if (r) Object.assign(r, next); else state.recurring.push(next);
     return r || next;
   }
@@ -443,7 +459,7 @@
     const esc = v => String(v).replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\n/g, '\\n');
     const compact = d => d.replace(/-/g, '');
     const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mi Caja//Pagos fijos//ES', 'CALSCALE:GREGORIAN'];
-    for (const r of act(state.recurring).filter(r => r.active !== false)) {
+    for (const r of act(state.recurring).filter(r => r.active !== false && !settled(state, r))) {
       const p = parse(today);
       let first = mkDate(p.y, p.m, r.day); if (first < today) first = mkDate(p.y, p.m + 1, r.day);
       // Días 29-31: en los meses cortos avisa el último día.
@@ -603,7 +619,38 @@
 
   // ---------- fusión (sync) ----------
   const COLS = ['accounts', 'categories', 'recurring', 'debts', 'favorites', 'tx', 'cuadres'];
-  function mergeStates(a, b) {
+  // Un respaldo o un archivo de Drive puede venir dañado o manipulado. Identificadores y referencias se pintan
+  // dentro del HTML: los que traigan comillas o etiquetas descartan el registro, y las cifras deben ser números.
+  const REFS = ['id', 'type', 'kind', 'account', 'to', 'parent', 'cat', 'group', 'debtId', 'recId', 'receipt', 'source', 'date'];
+  const NUMS = ['amount', 'opening', 'goal', 'rate', 'day', 'startBalance', 'original', 'plan', 'min', 'cuota', 'interest', 'budget', 'order', 'computed', 'real', 'diff', 'updated'];
+  const unsafe = v => v != null && (typeof v === 'object' || /[<>"'`&\\]/.test(String(v)));
+  const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  function cleanRecord(r) {
+    if (!r || typeof r !== 'object' || !r.id || REFS.some(k => unsafe(r[k]))) return null;
+    if (r.date != null && !isDate(r.date)) return null;
+    const out = Object.assign({}, r);
+    // el icono lo escribe la persona: se limpia en vez de descartar la cuenta con su saldo
+    if (out.icon != null) out.icon = String(out.icon).replace(/[<>"'`&\\]/g, '').slice(0, 8);
+    for (const k of NUMS) if (out[k] != null && !(typeof out[k] === 'number' && isFinite(out[k]))) {
+      const n = Number(out[k]); out[k] = isFinite(n) ? n : 0;
+    }
+    if (out.balAt != null && !isDate(out.balAt)) delete out.balAt;
+    return out;
+  }
+  function sanitize(state) {
+    const out = Object.assign({}, state);
+    for (const col of COLS) if (state[col] != null) out[col] = (Array.isArray(state[col]) ? state[col] : []).map(cleanRecord).filter(Boolean);
+    if (state.settings) {
+      const s = Object.assign({}, state.settings);
+      for (const k of ['payday', 'expectedIncome', 'savingsGoal', 'receiptThreshold', 'updated']) if (s[k] != null) s[k] = Number(s[k]) || 0;
+      if (s.name != null) s.name = String(s.name).slice(0, 60);
+      out.settings = s;
+    }
+    if (out.setupDate != null && !isDate(out.setupDate)) delete out.setupDate;
+    return out;
+  }
+  function mergeStates(a, incoming) {
+    const b = sanitize(incoming || {});
     const out = JSON.parse(JSON.stringify(a));
     for (const col of COLS) {
       const m = new Map((a[col] || []).map(r => [r.id, r]));
@@ -659,7 +706,9 @@
     L.push('---', 'Notas: ' + (state.settings.payday ? 'ciclo salarial desde el día ' + state.settings.payday : 'cada ciclo arranca el día en que se registra el salario') + '. Los movimientos completos (JSON) están en finanzas.json.');
     return L.join('\n');
   }
-  const csvOut = (rows, sep) => { const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; return rows.map(r => r.map(q).join(sep)).join('\n'); };
+  // Un texto que empiece por = + - @ se abriría como fórmula en Excel: se le antepone un apóstrofo.
+  const csvCell = v => typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" + v : String(v == null ? '' : v);
+  const csvOut = (rows, sep) => { const q = v => '"' + csvCell(v).replace(/"/g, '""') + '"'; return rows.map(r => r.map(q).join(sep)).join('\n'); };
   function exportCSV(state, opts) {
     opts = opts || {}; const sep = opts.sep || ',';
     const head = ['fecha', 'tipo', 'cuenta', 'destino', 'grupo', 'categoria', 'monto', 'intereses', 'nota', 'comprobante'];
@@ -679,5 +728,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, spendKey, spending, upcoming, monthsToFree };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, spendKey, spending, upcoming, monthsToFree };
 });

@@ -381,4 +381,45 @@ t('sugerencia en Hoy: no repite las alertas ya listadas; sin meta, el aviso lo d
   const al = Core.alerts(s, '2026-12-02').find(a => a.key === 'savings');
   assert.ok(al.msg.includes('más que tu ingreso') && !al.msg.includes('meta'));
 });
+t('el pago fijo de una deuda saldada o inactiva deja de pedirse', () => {
+  const s = base(); const d = s.debts.find(x => x.id === 'd_estudio'); d.startBalance = d.original = 100000; d.plan = 100000;
+  s.recurring = []; Core.setDebtPayment(s, d, 10, 'bank');
+  assert.strictEqual(Core.obligations(s, '2026-12-02').length, 1);
+  s.tx.push(tx({ type: 'debt', debtId: d.id, recId: 'r_d_estudio', account: 'bank', amount: 100000, date: '2026-12-02' }));
+  assert.strictEqual(Core.obligations(s, '2026-12-02')[0].status, 'paid'); // este mes se ve pagado
+  assert.strictEqual(Core.obligations(s, '2027-01-02').length, 0);
+  assert.ok(!Core.exportICS(s, '2027-01-02').includes('VEVENT'));
+  s.tx = []; d.active = false;
+  assert.strictEqual(Core.obligations(s, '2026-12-02').length, 0);
+});
+t('quitar el día de pago pausa el fijo y no se duplica al volver a ponerlo', () => {
+  const s = base(); const d = s.debts.find(x => x.id === 'd_estudio'); d.plan = 100000; s.recurring = [];
+  Core.setDebtPayment(s, d, 10, 'bank'); Core.setDebtPayment(s, d, null, 'bank');
+  assert.strictEqual(s.recurring[0].active, false);
+  s.recurring[0].deleted = true; Core.setDebtPayment(s, d, 12, 'bank');
+  assert.strictEqual(s.recurring.length, 1);
+  assert.deepStrictEqual([s.recurring[0].day, s.recurring[0].active, s.recurring[0].deleted], [12, true, false]);
+});
+t('datos de fuera: se descarta lo manipulado y las cifras quedan como números', () => {
+  const s = base();
+  const bad = { tx: [{ id: 'a"><img>', type: 'expense', amount: 1 }, { id: 'ok1', type: 'expense', account: 'bank', amount: '2500', date: '2026-12-02', note: 'texto "normal" <b>', updated: 5 }, { id: 'f', type: 'expense', amount: 1, date: 'ayer' }, null],
+    accounts: [{ id: 'z', name: 'Z', icon: '<img src=x>', updated: 9e12 }], settings: { updated: 9e12, payday: '15', name: 'Ana' } };
+  const m = Core.mergeStates(s, bad);
+  assert.deepStrictEqual(m.tx.map(x => x.id).filter(id => ['ok1', 'f'].includes(id) || id.includes('<')), ['ok1']);
+  const ok = m.tx.find(x => x.id === 'ok1');
+  assert.strictEqual(ok.amount, 2500); assert.strictEqual(ok.note, 'texto "normal" <b>'); // las notas se conservan tal cual
+  assert.ok(!m.accounts.find(a => a.id === 'z').icon.includes('<')); // la cuenta se conserva, sin la etiqueta
+  assert.strictEqual(m.settings.payday, 15);
+  // lo legítimo no cambia
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 10, cat: 'Cruce / depósito devuelto' }));
+  const same = Core.sanitize(s);
+  for (const k of ['accounts', 'categories', 'recurring', 'debts', 'favorites', 'tx']) assert.deepStrictEqual(same[k], s[k], k);
+});
+t('CSV: un texto que parece fórmula no se ejecuta en Excel; los montos negativos siguen siendo números', () => {
+  const s = base();
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 1, group: 'life', cat: 'otros', note: '=1+1' }));
+  s.tx.push(tx({ type: 'adjust', account: 'cash', amount: -500 }));
+  const csv = Core.exportCSV(s);
+  assert.ok(csv.includes(`"'=1+1"`) && csv.includes('"-500"'));
+});
 console.log(`\n${n} pruebas OK`);

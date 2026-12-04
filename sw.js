@@ -1,7 +1,7 @@
 /* Service worker: la app funciona sin internet.
    Cada versión tiene su propio caché y se instala completa o no se instala (nunca mezcla archivos viejos y nuevos).
    La versión la escribe "npm run version"; no la edites a mano. */
-const VERSION = '2026.12.04-477a306';
+const VERSION = '2026.12.04-d64feeb';
 const CACHE = 'micaja-' + VERSION;
 const ASSETS = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/version.js', 'js/core.js', 'js/seed.js', 'js/store.js', 'js/sync.js', 'js/lock.js', 'js/charts.js', 'js/importer.js', 'js/app.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
