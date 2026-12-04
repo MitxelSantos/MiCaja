@@ -107,11 +107,15 @@
     const img = $('#viewimg'); if (img) { img.remove(); if (backEntry) addBackEntry(); return; }
     if (backEntry) { backEntry = false; removeSheet(); }
   });
+  // En el iPhone, tocar algo que no es un botón (una fila) no produce "click" si el único que lo
+  // escucha es el documento: cada contenedor con filas necesita su propio oyente, aunque no haga nada.
+  const tappable = el => el.addEventListener('click', () => {});
   function sheet(html) {
     const old = $('#sheet'); if (old) old.remove();
     const w = document.createElement('div'); w.id = 'sheet';
     w.innerHTML = `<div class="scrim" data-act="closeSheet"></div><div class="panel"><div class="grab"></div><button class="x" data-act="closeSheet" aria-label="Cerrar">✕</button>${html}</div>`;
-    document.body.appendChild(w); document.body.classList.add('noscroll');
+    tappable(w);
+    document.body.appendChild(w);document.body.classList.add('noscroll');
     requestAnimationFrame(() => w.classList.add('open'));
     if (!backEntry) addBackEntry();
     return $('.panel', w);
@@ -1230,6 +1234,7 @@
     if (S && !S.setupDone && NEEDS_SETUP.includes(act)) return setupSheet();
     A[act](el.dataset, el);
   });
+  tappable($('#app'));
   document.addEventListener('input', e => {
     const el = e.target;
     if (el.matches('[data-money]')) el.value = typedMoney(el, e.inputType || '', e.data);

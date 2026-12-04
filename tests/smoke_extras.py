@@ -1042,6 +1042,52 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
+def test_filas_se_abren_con_el_dedo(p, browsers, url):
+    # page.click usa el mouse y no ve este fallo: en el iPhone las filas hay que probarlas con tap()
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    spend(page, 1500)
+    spend(page, 4000)
+    page.evaluate("() => Core.saveCategory(window.__app.S, { id: 'c_t', parent: 'hormiga', name: 'Tinto' })")
+    tx = lambda amount: next(t for t in state(page)["tx"] if t["amount"] == amount)
+
+    # un movimiento ya guardado se abre al tocarlo y se le puede poner el detalle
+    page.locator("#tabbar [data-t=mov]").tap()
+    page.locator("[data-act=movTab][data-k=list]").tap()
+    page.locator("#mvres .item", has_text="$1.500").tap()
+    page.locator("#sheet [data-act=pickSub][data-v=c_t]").tap()
+    page.locator("#sheet [data-act=txSave]").tap()
+    expect(page.locator("#sheet")).to_have_count(0)
+    assert tx(1500)["cat"] == "c_t"
+
+    # tocar por fuera de la ventana la cierra
+    page.locator("#mvres .item", has_text="$4.000").tap()
+    expect(page.locator("#sheet")).to_have_count(1)
+    page.touchscreen.tap(20, 20)
+    expect(page.locator("#sheet")).to_have_count(0)
+
+    # clasificar varios, marcando con el dedo
+    page.locator("[data-act=movTab][data-k=spend]").tap()
+    page.locator(".hbar", has_text="hormiga").tap()
+    page.locator("[data-act=selStart]").tap()
+    page.locator("#mvres .item", has_text="$4.000").tap()
+    expect(page.locator(".movebar b")).to_have_text("1")
+    page.select_option("#mvto", "c_t")
+    page.locator("[data-act=selMove]").tap()
+    assert tx(4000)["cat"] == "c_t"
+
+    # y las filas de Configurar
+    page.locator("#tabbar [data-t=more]").tap()
+    page.locator("[data-act=cfgList][data-k=cat]").tap()
+    page.locator("#sheet .item.sub", has_text="Tinto").tap()
+    expect(page.locator("#gform [name=name]")).to_have_value("Tinto")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -1165,6 +1211,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_detalles_y_clasificar_varios, test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]
