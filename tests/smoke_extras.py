@@ -186,6 +186,66 @@ def test_drive_por_redireccion(p, browsers, url):
     ctx.close()
 
 
+def test_android_ofrece_instalar(p, browsers, url):
+    phone = {k: v for k, v in p.devices["Pixel 7"].items() if k != "default_browser_type"}
+    ctx = browsers["chromium"].new_context(**phone, locale="es-CO", service_workers="block")
+    ctx.route("https://accounts.google.com/gsi/**", lambda route: route.fulfill(content_type="application/javascript", body=""))
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)  # sin el aviso de Safari: en Android la app instalada usa los mismos datos
+    card = page.locator(".card.install", has_text="Instálala en tu teléfono")
+    expect(card).to_contain_text("Agregar a pantalla de inicio")
+    # cuando Chrome dice que se puede instalar, aparece el botón
+    page.evaluate("""() => { const e = new Event('beforeinstallprompt'); e.prompt = () => { window.__asked = true; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); }""")
+    page.click("[data-act=install]")
+    assert page.evaluate("window.__asked")
+    open_more(page, "help")
+    expect(page.locator("#sheet")).to_contain_text("Instalarla en tu Android")
+    close_sheet(page)
+    expect(page.locator(".li[data-act=security]")).to_contain_text("Huella")
+    expect(page.locator("#app")).not_to_contain_text("iPhone")
+    assert not errors, errors
+    ctx.close()
+
+
+def test_drive_sin_conexion(p, browsers, url):
+    drive = FakeDrive()
+    ctx = phone_with_drive(p, browsers["chromium"], drive)
+    fails = {"left": 1}
+
+    def flaky(route):
+        if route.request.method != "OPTIONS" and fails["left"]:
+            fails["left"] -= 1
+            return route.abort()
+        drive.handle(route)
+
+    ctx.route("https://www.googleapis.com/**", flaky)
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    open_more(page, "drive")
+    page.click("[data-act=syncNow]")  # un corte suelto: se reintenta solo
+    expect(page.locator("#toast")).to_contain_text("Sincronizado", timeout=10000)
+
+    fails["left"] = 99  # sin conexión de verdad
+    page.click("[data-act=syncNow]")
+    expect(page.locator("#toast")).to_contain_text("No hubo conexión con Google", timeout=10000)
+    close_sheet(page)
+    expect(page.locator(".pill.warn")).to_contain_text("tocar")
+    expect(page.locator(".pill.err")).to_have_count(0)
+    log = page.evaluate("mcErrors.text()")
+    assert "Drive (sin conexión)" in log and "GET /drive/v3/files" in log, log
+
+    fails["left"] = 0
+    page.click("[data-act=quickSync]")
+    expect(page.locator("#toast")).to_contain_text("Sincronizado", timeout=10000)
+    expect(page.locator(".pill.ok")).to_be_visible()
+    assert not errors, errors
+    ctx.close()
+
+
 def test_bienvenida_en_safari_pide_instalar(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -468,6 +528,7 @@ def test_apariencia(p, browsers, url):
     look = lambda: page.evaluate("[document.documentElement.dataset.mode, document.documentElement.dataset.palette, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name=theme-color]').content]")
     assert look() == ["dark", "bosque", "rgb(13, 21, 17)", "#0d1511"], look()  # automático sigue al teléfono
     page.click("#tabbar [data-t=more]")
+    expect(page.locator("#app h3").last).to_have_text("Apariencia")  # al final de todo
     page.click("[data-act=setMode][data-k=light]")
     page.click("[data-act=setPalette][data-k=oceano]")
     assert look() == ["light", "oceano", "rgb(238, 242, 247)", "#eef2f7"], look()
@@ -589,7 +650,10 @@ def test_face_id(p, browsers, url):
     cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
     page.reload()
     expect(page.locator("#lock .lk-msg")).to_have_text("Toca Face ID o escribe tu PIN")
-    assert "Face ID (al abrir)" in page.evaluate("mcErrors.text()")
+    assert "Face ID" not in page.evaluate("mcErrors.text()")  # el intento automático es normal que falle
+    page.click("#lock [data-k=face]")
+    expect(page.locator("#lock .lk-msg")).to_have_text("Face ID no funcionó: usa tu PIN")
+    assert "Face ID (botón)" in page.evaluate("mcErrors.text()")
     cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": True})
     page.click("#lock [data-k=face]")
     expect(page.locator("#lock")).to_have_count(0)
@@ -760,6 +824,6 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

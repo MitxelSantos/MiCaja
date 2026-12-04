@@ -15,6 +15,7 @@
   let saving = false, swReg = null, newWorker = null, updateAsked = false;
   let movTab = 'spend', planTab = 'next', histSel = null;
   let suLocal = false, suError = ''; // bienvenida: eligió seguir sin Google / error al conectar
+  let offline = false; // el último intento de sincronizar no llegó a Google
 
   // ---------- persistencia ----------
   function saveError(e) { mcErrors.log('Guardar: ' + e.message); toast('No se pudo guardar en el teléfono: ' + e.message); }
@@ -39,11 +40,12 @@
       await Store.save(S);
       if ($('#setupbox') && S.setupDone) closeSheet(); // se recuperaron datos: ya no hace falta el asistente
       if (interactive) toast(`Sincronizado ✓ (${r.up} recibos subidos, ${r.down} bajados)`);
-      ok = true;
+      ok = true; offline = false;
     } catch (e) {
       if (S.setupDone) persist(); // si alcanzó a traer datos de Drive, no se pierden
       if (e.name === 'NeedTap') { syncErr = ''; if (interactive) toast(e.message); }
       else if (e.name === 'Redirecting') ok = null;
+      else if (e.name === 'Offline') { offline = true; syncErr = ''; mcErrors.log('Drive (sin conexión): ' + e.detail); if (interactive) toast(e.message); }
       else { syncErr = e.message || String(e); mcErrors.log('Drive: ' + syncErr); if (interactive) toast('Sync: ' + syncErr); }
     }
     syncing = false; render(); if ($('#sheet') && $('#drivebox')) openDrive();
@@ -113,12 +115,14 @@
     if (!Sync.connected()) return '';
     if (syncing) return '<span class="pill">↻ sincronizando</span>';
     if (syncErr) return '<button class="pill err" data-act="drive">⚠ sync</button>';
+    if (offline) return `<button class="pill warn" data-act="quickSync">☁ ${Sync.pending() ? 'sin subir' : 'sin conexión'} · tocar</button>`;
     if (!Sync.hasToken()) return `<button class="pill warn" data-act="quickSync">☁ ${Sync.pending() ? 'sin subir · tocar' : 'sincronizar'}</button>`;
     return '<button class="pill ok" data-act="drive">☁ ' + (Sync.lastSync() ? new Date(Sync.lastSync()).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : 'ok') + '</button>';
   }
   function fillRings() { $$('.ring').forEach(r => r.style.setProperty('--p', r.dataset.p)); }
 
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const isAndroid = () => /Android/.test(navigator.userAgent);
   const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const local = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   // ---------- ocultar montos (ojo en Inicio) ----------
@@ -139,8 +143,19 @@
     $('#toast').classList.remove('show'); $('#toast').textContent = ''; render();
   }
 
+  // Chrome (Android) avisa cuando la app se puede instalar de verdad; se guarda para ofrecer el botón.
+  let installPrompt = null;
+  window.addEventListener('beforeinstallprompt', e => { if (!isAndroid()) return; e.preventDefault(); installPrompt = e; if (S) render(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; if (S) render(); });
+  async function install() {
+    const p = installPrompt; if (!p) return;
+    installPrompt = null; p.prompt();
+    try { await p.userChoice; } catch (e) { mcErrors.log('Instalar: ' + e.message); }
+    render();
+  }
   function installCard() {
-    if (!isIOS() || installed() || local('mc_noinstall')) return '';
+    if (installed() || local('mc_noinstall') || !(isIOS() || isAndroid())) return '';
+    if (isAndroid()) return `<div class="card install"><b>📲 Instálala en tu teléfono</b><div class="small">${installPrompt ? 'Queda como una app más. Lo que ya llenaste se conserva.' : 'En <b>Chrome</b> (no dentro de WhatsApp) toca <b>⋮</b> → <b>Agregar a pantalla de inicio</b> → <b>Instalar</b>. Lo que ya llenaste se conserva.'}</div><div class="row">${installPrompt ? '<button class="btn sm primary" data-act="install">Instalar app</button>' : ''}<button class="btn sm" data-act="dismissInstall">Entendido</button></div></div>`;
     const keep = S.setupDone ? 'La app instalada empieza vacía: antes guarda un respaldo en <b>Configurar → Exportar → Respaldo JSON</b> y allá toca <b>Importar respaldo</b>.' : 'Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.';
     return `<div class="card install"><b>📲 Instálala en tu iPhone</b><div class="small">Abre este enlace en <b>Safari</b> → Compartir ⬆︎ → <b>Agregar a pantalla de inicio</b>. ${keep}</div><button class="btn sm" data-act="dismissInstall">Entendido</button></div>`;
   }
@@ -325,9 +340,6 @@
       cfg('bank', '🏦', 'Cuentas', esc(main.map(shortName).join(', ')), 'Agregar cuenta') +
       cfg('fav', '⭐', 'Favoritos', 'Botones de registro rápido', 'Agregar favorito') +
       cfg('cat', '🏷️', 'Categorías', 'En qué clasificas tus gastos', 'Agregar categoría'))}
-    <h3>Apariencia</h3><div class="card">
-      <div class="seg three">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="setMode" data-k="${k}">${l}</button>`).join('')}</div>
-      <div class="swatches">${PALETTES.map(([k, l]) => `<button class="sw ${palette === k ? 'on' : ''}" data-act="setPalette" data-k="${k}" aria-pressed="${palette === k}"><i></i><span>${l}</span></button>`).join('')}</div></div>
     <h3>Herramientas</h3>${card(
       li('cuadre', '⚖️', 'Cuadre de saldos', 'Compara con tu app del banco y tu billetera') +
       li('exportar', '📤', 'Exportar para Claude', 'Resumen, respaldo JSON y CSV') +
@@ -336,11 +348,14 @@
       li('adjust', '📈', 'Ajuste de fijos e ingreso', 'Aumento de salario, arriendo, seguridad social'))}
     <h3>La app</h3>${card(
       li('settings', '⚙️', 'Ajustes generales', 'Tu nombre, día de pago, meta de ahorro') +
-      li('security', '🔒', 'Bloqueo con PIN y Face ID', Lock.enabled() ? 'Activado' + (Lock.hasFace() ? ' · con Face ID' : '') : 'Desactivado') +
-      li('help', '💡', 'Ayuda e instalación', 'Cómo usarla como app en tu iPhone') +
+      li('security', '🔒', 'Bloqueo con PIN y ' + Lock.bio, Lock.enabled() ? 'Activado' + (Lock.hasFace() ? ' · con ' + Lock.bio : '') : 'Desactivado') +
+      li('help', '💡', 'Ayuda e instalación', 'Cómo usarla como app en tu teléfono') +
       li('errlog', '🐞', 'Registro de errores', mcErrors.list().length ? plural(mcErrors.list().length, 'anotado', 'anotados') : 'Sin errores') +
       li('checkUpdate', '🔄', 'Buscar actualización', 'Versión ' + esc(window.MC_VERSION || '?')) +
       li('reset', '🧹', 'Restablecer', 'Borra los datos de este teléfono'))}
+    <h3>Apariencia</h3><div class="card">
+      <div class="seg three">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="setMode" data-k="${k}">${l}</button>`).join('')}</div>
+      <div class="swatches">${PALETTES.map(([k, l]) => `<button class="sw ${palette === k ? 'on' : ''}" data-act="setPalette" data-k="${k}" aria-pressed="${palette === k}"><i></i><span>${l}</span></button>`).join('')}</div></div>
     <p class="muted small center">Mi Caja · tus datos viven en tu teléfono y en tu Drive.</p>`;
   }
   // Listas de lo configurable; cada una con su botón de agregar
@@ -805,7 +820,7 @@
     <h3>Archivos para Excel / Sheets (CSV)</h3>
     <div class="chips"><button class="chipb ${exP === 'cycle' ? 'on' : ''}" data-act="exP" data-v="cycle">Ciclo actual</button><button class="chipb ${exP === 'all' ? 'on' : ''}" data-act="exP" data-v="all">Todo el historial</button></div>
     <div class="g2" style="margin-bottom:8px"><button class="btn" data-act="shareCsv">Movimientos (${n}) .csv</button><button class="btn" data-act="shareDebts">Deudas + fijos .csv</button></div>
-    <p class="muted small">En el iPhone: Compartir → <b>Guardar en Archivos</b> (o directo a Drive). Los CSV usan “;” y abren bien en Excel en español.</p>
+    <p class="muted small">${isIOS() ? 'En el iPhone: Compartir → <b>Guardar en Archivos</b> (o directo a Drive).' : 'El archivo se comparte o queda en <b>Descargas</b>.'} Los CSV usan “;” y abren bien en Excel en español.</p>
     <h3>Respaldo completo</h3>
     <p class="muted small">Incluye todos tus movimientos, pero no las fotos de comprobantes (esas se guardan en Drive).</p>
     <div class="g2" style="margin-bottom:12px"><button class="btn" data-act="shareJson">Respaldo JSON</button><label class="btn" style="text-align:center">Importar respaldo<input type="file" accept="application/json,.json" hidden id="impfile"></label></div>
@@ -848,7 +863,7 @@
     if (!n) return toast('Primero agrega tus pagos fijos en Configurar');
     sheet(`<h2>Recordatorios de pagos</h2><p class="muted small">Una app web no puede avisarte con el teléfono cerrado, pero el Calendario sí. Se genera un archivo con tus ${n} pagos fijos, repetidos cada mes, con aviso el día anterior a las 9:00 a. m.</p>
     <button class="btn primary block" data-act="shareICS">📅 Crear archivo para el Calendario</button>
-    <p class="muted small">Ábrelo y toca <b>Añadir todo</b>. Conviene crear antes un calendario llamado “Mi Caja”: si cambian los montos, lo borras y vuelves a importar.</p>`);
+    <p class="muted small">${isIOS() ? 'Ábrelo y toca <b>Añadir todo</b>.' : 'Si el teléfono no lo abre en tu calendario, impórtalo en <b>calendar.google.com</b> desde un computador (Configuración → Importar y exportar).'} Conviene crear antes un calendario llamado “Mi Caja”: si cambian los montos, lo borras y vuelves a importar.</p>`);
   }
 
   // ---------- bloqueo ----------
@@ -859,8 +874,8 @@
     <label class="fld"><span>${on ? 'PIN nuevo' : 'PIN'} (4 a 6 números)</span><input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
     <label class="fld"><span>Repite el PIN</span><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
     <button class="btn ${on ? '' : 'primary'} block" data-act="pinSave">${on ? 'Cambiar PIN' : 'Activar bloqueo'}</button>
-    ${on && face ? `<button class="btn block ${Lock.hasFace() ? '' : 'primary'}" data-act="${Lock.hasFace() ? 'faceOff' : 'faceOn'}" style="margin-top:8px">${Lock.hasFace() ? 'Quitar Face ID' : 'Usar también Face ID'}</button>` : ''}
-    ${!on ? '<p class="muted small">Face ID es el segundo paso: primero activa el PIN y aparecerá el botón.</p>' : !face ? '<p class="muted small">Este navegador no ofrece Face ID aquí. El PIN sí funciona.</p>' : ''}
+    ${on && face ? `<button class="btn block ${Lock.hasFace() ? '' : 'primary'}" data-act="${Lock.hasFace() ? 'faceOff' : 'faceOn'}" style="margin-top:8px">${Lock.hasFace() ? 'Quitar ' + Lock.bio : 'Usar también ' + Lock.bio}</button>` : ''}
+    ${!on ? `<p class="muted small">${Lock.bio} es el segundo paso: primero activa el PIN y aparecerá el botón.</p>` : !face ? `<p class="muted small">Este navegador no ofrece ${Lock.bio} aquí. El PIN sí funciona.</p>` : ''}
     ${on ? '<button class="btn ghost danger block" data-act="lockOff" style="margin-top:8px">Quitar el bloqueo</button>' : ''}
     <p class="muted small">Si olvidas el PIN, la única salida es borrar los datos del teléfono y restaurar un respaldo.</p>`);
   }
@@ -868,7 +883,7 @@
     const a = $('#pin1').value, b = $('#pin2').value;
     if (!/^\d{4,6}$/.test(a)) return toast('El PIN debe tener de 4 a 6 números');
     if (a !== b) return toast('Los PIN no coinciden');
-    await Lock.setPin(a); render(); await securitySheet(); toast($('[data-act=faceOn]') ? 'PIN activado ✓ Ahora toca “Usar también Face ID”' : 'Bloqueo activado ✓');
+    await Lock.setPin(a); render(); await securitySheet(); toast($('[data-act=faceOn]') ? `PIN activado ✓ Ahora toca “Usar también ${Lock.bio}”` : 'Bloqueo activado ✓');
   }
   async function wipeAll() {
     try {
@@ -884,7 +899,10 @@
   }
 
   function helpSheet() {
-    sheet(`<h2>Ayuda</h2><div class="card"><b>Instalarla en tu iPhone</b><ol class="small" style="padding-left:18px;margin:8px 0 0"><li>Ábrela en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).</li><li>Toca el botón Compartir ⬆︎.</li><li>“Agregar a pantalla de inicio”.</li><li>Pon tus datos en la app instalada: guarda aparte de Safari.</li></ol></div>
+    const steps = isAndroid()
+      ? ['Ábrela en <b>Chrome</b> (no dentro de WhatsApp).', 'Toca <b>⋮</b> → <b>Agregar a pantalla de inicio</b>.', 'Elige <b>Instalar</b> y espera a que termine.', 'Usa los mismos datos que ves en Chrome.']
+      : ['Ábrela en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).', 'Toca el botón Compartir ⬆︎.', '“Agregar a pantalla de inicio”.', 'Pon tus datos en la app instalada: guarda aparte de Safari.'];
+    sheet(`<h2>Ayuda</h2><div class="card"><b>Instalarla en tu ${isAndroid() ? 'Android' : 'iPhone'}</b><ol class="small" style="padding-left:18px;margin:8px 0 0">${steps.map(s => `<li>${s}</li>`).join('')}</ol></div>
     <div class="card"><b>Dónde está cada cosa</b><div class="small" style="margin-top:6px">• <b>Hoy:</b> tus saldos, alertas y pagos cercanos.<br>• <b>Movimientos:</b> en qué se va la plata y el detalle.<br>• <b>＋:</b> registrar gasto, ingreso, transferencia o pago de deuda.<br>• <b>Plan:</b> si te alcanza hasta fin de ciclo y cómo van las deudas.<br>• <b>Configurar:</b> pagos fijos, bolsillos, deudas, cuentas, favoritos, categorías, colores y herramientas.</div></div>
     <div class="card"><b>Rutina sugerida</b><div class="small" style="margin-top:6px">• Gastos pequeños: ＋ y un favorito (2 toques).<br>• Pagos grandes: ＋ y adjunta el pantallazo del comprobante.<br>• Cada semana: Configurar → Cuadre.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.<br>• Cuando quieras trabajar con Claude: Configurar → Exportar.</div></div>
     <div class="card"><b>Alertas automáticas</b><div class="small" style="margin-top:6px">Al guardar un gasto, la app te avisa antes si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.</div></div>`);
@@ -978,7 +996,7 @@
     importar: () => { D = null; G = null; Importer.open({ Core: C, defaultAccount: defAcc(), state: () => S, sheet, closeSheet, save, toast, esc }); },
     snoozeBackup: () => { try { localStorage.setItem('mc_snooze', String(Date.now() + 2 * 86400000)); } catch (e) { } render(); },
     security: securitySheet, pinSave, lockOff: () => { if (confirm('¿Quitar el bloqueo?')) { Lock.disable(); render(); securitySheet(); } },
-    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast('Face ID activado ✓'); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast('No se activó Face ID. Revisa que el Llavero de iCloud (Contraseñas) esté activado.'); }),
+    faceOn: () => Lock.addFace().then(() => { render(); securitySheet(); toast(Lock.bio + ' activado ✓'); }, e => { mcErrors.log('Face ID (activar): ' + e.name + ' · ' + e.message); toast(`No se activó ${Lock.bio}. ` + (isIOS() ? 'Revisa que el Llavero de iCloud (Contraseñas) esté activado.' : 'Revisa que el teléfono tenga bloqueo de pantalla con huella.')); }),
     faceOff: () => { Lock.removeFace(); render(); securitySheet(); },
     txRepeat: () => { D = Object.assign({}, D, { id: undefined, date: today(), receipt: undefined, recId: undefined, inBalance: false, _blob: null, _warn: null }); drawTx(); toast('Copia para hoy: revisa y guarda'); },
     help: helpSheet, setup: setupSheet, suSave, suGoogle, suSkip,
@@ -986,6 +1004,7 @@
     suAdd: d => { const list = $('#su-' + d.k); list.insertAdjacentHTML('beforeend', suRow(d.k)); $('input', list.lastElementChild).focus(); },
     suRemove: (d, el) => el.closest('.su-row').remove(),
     toggleHide,
+    install,
     dismissInstall: () => { try { localStorage.setItem('mc_noinstall', '1'); } catch (e) { } render(); },
     errlog: errlogSheet, copyLog: () => { mcErrors.copy(mcErrors.text()); toast('Registro copiado ✓'); },
     clearLog: () => { mcErrors.clear(); errlogSheet(); render(); }, repair: () => mcErrors.repair(),
@@ -1045,7 +1064,7 @@
   function storageProblem(e) {
     mcErrors.log('Almacenamiento: ' + e.message);
     window.MC_BOOTED = true;
-    $('#app').innerHTML = `<div class="card problem"><h2>No pude abrir tus datos</h2><p class="muted">No se ha borrado ni sobrescrito nada. Cierra la app y vuelve a abrirla, o toca Reintentar. Si estás en navegación privada o dentro de WhatsApp, abre el enlace en Safari.</p><p class="small muted">${esc(e.message)}</p><button class="btn primary block" data-act="retryBoot">Reintentar</button><button class="btn block" data-act="useMemory" style="margin-top:8px">Continuar sin guardar</button></div>`;
+    $('#app').innerHTML = `<div class="card problem"><h2>No pude abrir tus datos</h2><p class="muted">No se ha borrado ni sobrescrito nada. Cierra la app y vuelve a abrirla, o toca Reintentar. Si estás en navegación privada o dentro de WhatsApp, abre el enlace en ${isAndroid() ? 'Chrome' : 'Safari'}.</p><p class="small muted">${esc(e.message)}</p><button class="btn primary block" data-act="retryBoot">Reintentar</button><button class="btn block" data-act="useMemory" style="margin-top:8px">Continuar sin guardar</button></div>`;
   }
   function start() {
     // Si quedaron los datos de fábrica de la primera versión sin haber configurado nada, se renuevan.
@@ -1061,6 +1080,7 @@
     else if (!S.setupDone) { if (back) suError = back.error || ''; setupSheet(); }
     if (!Store.inMemory()) { Store.persist(); if (!back && Sync.connected() && Sync.hasToken()) setTimeout(() => doSync(false), 1500); }
     Lock.watch(forgotPin);
+    window.addEventListener('online', () => { if (Sync.connected() && Sync.hasToken() && (offline || Sync.pending())) doSync(false); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (Sync.connected() && Sync.hasToken() && (Sync.pending() || Date.now() - Sync.lastSync() > 120000)) doSync(false); } });
   }
   // Mantiene las hojas por encima del teclado del iPhone.

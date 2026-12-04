@@ -10,6 +10,9 @@ const Lock = (() => {
   const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const random = n => crypto.getRandomValues(new Uint8Array(n));
 
+  // Cómo se llama el desbloqueo biométrico en este teléfono
+  const bio = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'Face ID' : 'Huella';
+
   const supported = () => !!(window.crypto && crypto.subtle && window.isSecureContext);
   const enabled = () => !!get('mc_pin');
   const hasFace = () => !!get('mc_face');
@@ -50,7 +53,7 @@ const Lock = (() => {
       el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Mi Caja bloqueada');
       el.innerHTML = '<div class="lk-title">🔒 Mi Caja</div><div class="lk-msg">Escribe tu PIN</div><div class="lk-dots"></div>' +
         '<div class="lk-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('') +
-        `<button type="button" data-k="face" aria-label="Usar Face ID" ${hasFace() ? '' : 'style="visibility:hidden"'}>Face ID</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Borrar">⌫</button></div>` +
+        `<button type="button" data-k="face" aria-label="Usar ${bio}" ${hasFace() ? '' : 'style="visibility:hidden"'}>${bio}</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Borrar">⌫</button></div>` +
         '<button type="button" class="lk-ok" data-k="ok">Entrar</button><button type="button" class="lk-forgot" data-k="forgot">Olvidé mi PIN</button>';
       document.body.appendChild(el);
       const msg = t => { el.querySelector('.lk-msg').textContent = t; };
@@ -63,8 +66,9 @@ const Lock = (() => {
         useFace(mine.signal).then(() => { if (face === mine) { face = null; open(); } }, e => {
           if (face !== mine) return; // lo reemplazó otro intento o ya se abrió con PIN
           face = null;
-          if (window.mcErrors) mcErrors.log(`Face ID (${auto ? 'al abrir' : 'botón'}): ${e.name} · ${e.message}`);
-          msg(auto ? 'Toca Face ID o escribe tu PIN' : 'Face ID no funcionó: usa tu PIN');
+          // Al abrir, iOS suele exigir un toque (NotAllowedError): es lo esperado, no se anota como error.
+          if (window.mcErrors && !(auto && e.name === 'NotAllowedError')) mcErrors.log(`${bio} (${auto ? 'al abrir' : 'botón'}): ${e.name} · ${e.message}`);
+          msg(auto ? `Toca ${bio} o escribe tu PIN` : `${bio} no funcionó: usa tu PIN`);
         });
       }
       async function submit() {
@@ -99,5 +103,5 @@ const Lock = (() => {
       else if (hiddenAt && Date.now() - hiddenAt > AWAY) show(onForgot);
     });
   }
-  return { supported, enabled, hasFace, setPin, verify, disable, faceSupported, addFace, removeFace, show, watch };
+  return { bio, supported, enabled, hasFace, setPin, verify, disable, faceSupported, addFace, removeFace, show, watch };
 })();

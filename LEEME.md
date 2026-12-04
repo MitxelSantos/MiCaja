@@ -1,4 +1,4 @@
-# Mi Caja — tu app de finanzas para iPhone (gratis, sin Mac)
+# Mi Caja — tu app de finanzas para iPhone y Android (gratis, sin Mac)
 
 Es una PWA: se publica como página web y se instala en el iPhone desde Safari con “Agregar a pantalla de inicio”. Funciona sin internet; los datos viven en el teléfono y se sincronizan con tu Google Drive.
 
@@ -12,6 +12,12 @@ Es una PWA: se publica como página web y se instala en el iPhone desde Safari c
 Abre la URL en **Safari** → Compartir ⬆︎ → **Agregar a pantalla de inicio**. Ábrela desde el ícono.
 
 La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Configurar → Exportar → Respaldo JSON** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
+
+**En Android:** abre la URL en **Chrome** (no dentro de WhatsApp) → toca **Instalar app** en la tarjeta de Hoy, o **⋮ → Agregar a pantalla de inicio → Instalar**. La app instalada usa los mismos datos que Chrome.
+
+**Si el ícono no abre en Android:** borra el ícono, actualiza Chrome e instala de nuevo. En algunos teléfonos (por ejemplo Xiaomi) hay que dar a Chrome el permiso de accesos directos en la pantalla de inicio. Mientras tanto se puede usar desde Chrome.
+
+**Compartirla con otras personas:** cada una tiene sus propios datos en su teléfono; nadie ve los de otro. Para que conecten su propio Google Drive, mientras el proyecto de Google esté en modo Prueba hay que agregar su correo en **Google Auth Platform → Público → Usuarios de prueba**. Sin eso la app funciona igual, solo en el teléfono: recuérdales hacer respaldos.
 
 ## 3. Conectar Google Drive (una sola vez, gratis)
 
@@ -99,7 +105,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Configurar → Cuadre de saldos:** compara con tu app del banco y tu billetera.
 - **Configurar → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
 - **Configurar → Ajuste de fijos e ingreso:** aumento de salario, arriendo, seguridad social.
-- **Plan → Recordatorios en el Calendario:** archivo para el iPhone con tus pagos fijos.
+- **Plan → Recordatorios en el Calendario:** archivo de calendario con tus pagos fijos (en Android puede tocar importarlo en calendar.google.com).
 - **Plan → Deudas → Actualizar saldos:** todas en una pantalla; la app te lo recuerda cada 30 días.
 - **Configurar → Bloqueo con PIN y Face ID:** primero activa el PIN; luego toca **Usar también Face ID**. Protege la pantalla; no cifra los datos.
 - **Alertas:** al guardar un gasto se avisa si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.

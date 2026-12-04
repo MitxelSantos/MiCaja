@@ -86,9 +86,22 @@ const Sync = (() => {
   }
 
   // ---------- Drive ----------
+  // Safari corta las peticiones al salir de la app o al cambiar de red ("Load failed"). Se reintenta una vez
+  // (menos al crear archivos, para no duplicarlos) y se anota en qué paso fue, sin nombres ni identificadores.
+  async function send(url, opt) {
+    const method = opt.method || 'GET';
+    for (let attempt = 1; ; attempt++) {
+      try { return await fetch(url, opt); } catch (e) {
+        if (attempt === 1 && method !== 'POST') { await new Promise(r => setTimeout(r, 1200)); continue; }
+        const path = new URL(url).pathname.replace(/\/files\/[^/]+$/, '/files/…');
+        throw Object.assign(fail('Offline', 'No hubo conexión con Google. Tus datos siguen en el teléfono; toca para reintentar.'),
+          { detail: `${e.message} · ${method} ${path}${navigator.onLine === false ? ' · sin internet' : ''}${document.hidden ? ' · app en segundo plano' : ''}` });
+      }
+    }
+  }
   async function api(url, opt = {}) {
     if (!tok) throw fail('NeedTap', 'Toca para sincronizar');
-    const r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + tok.t }, opt.headers || {}) }));
+    const r = await send(url, Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + tok.t }, opt.headers || {}) }));
     if (r.status === 401) { setToken(null); throw fail('NeedTap', 'El permiso de Google venció: toca para sincronizar'); }
     if (!r.ok) throw Object.assign(new Error('Drive ' + r.status + ': ' + (await r.text()).slice(0, 160)), { status: r.status });
     return r;
