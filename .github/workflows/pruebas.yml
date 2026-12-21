@@ -1,0 +1,43 @@
+# Corre las pruebas de MiCaja en cada push y en cada pull request.
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logica:
+    name: Lógica (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pruebas de lógica y de empaquetado
+        run: |
+          node tests/core.test.js
+          node tests/build.test.js
+
+  navegador:
+    name: Navegador (Playwright, iPhone 13)
+    runs-on: ubuntu-latest
+    needs: logica
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Instalar Playwright y navegadores
+        run: |
+          pip install -r requirements-dev.txt
+          python -m playwright install --with-deps webkit chromium
+      - name: Pruebas de humo en navegador
+        run: python tests/smoke.py
