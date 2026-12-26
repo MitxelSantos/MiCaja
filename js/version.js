@@ -1,2 +1,2 @@
 /* Generado por "npm run version". */
-window.MC_VERSION = '2026.12.25-7215d6a';
+window.MC_VERSION = '2026.12.25-68cae56';

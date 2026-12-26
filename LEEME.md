@@ -80,6 +80,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Registrar el día a día
 - **＋ → un favorito:** con monto fijo se registra de una (con “Deshacer”); sin monto, rellena el formulario y solo escribes el valor.
+- **La nota sugiere la categoría:** escribe qué fue (“tinto”, “gasolina”) y toca la propuesta con ✨. Aprende de cómo has clasificado tus notas anteriores. Solo propone: nunca marca una categoría sola.
 - **＋ → Gasto / Ingreso / Transf. / Pagar deuda**, con comprobante opcional (foto o pantallazo).
 - **Bancolombia y Nequi** son cuentas separadas. Pasar plata de una a otra, o retirar efectivo, es una **Transferencia**, no un gasto. La app no se conecta con tus bancos: registras o importas los movimientos.
 
@@ -101,6 +102,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Si te alcanza (Plan)
 - **Libre** = lo disponible hoy menos los pagos fijos pendientes del ciclo. Lo que ya está apartado en un bolsillo para un pago no se descuenta otra vez.
+- **Próximo salario:** si no te pagan en fecha fija, toca **Próximo salario · cambiar** y pon cuándo lo esperas. Cambia el fin del ciclo, los pagos que caben en él y cuánto puedes gastar por día. Al registrar el salario, la fecha vieja deja de usarse.
 - No suma ingresos que todavía no llegan. Sin salario registrado, calcula hasta fin de mes.
 - Si en la cuenta de la que sale un pago no hay suficiente, te dice cuánto pasar.
 - Si ya apartaste la plata de un pago en un bolsillo con nombre parecido, te ofrece **Pagar desde ese bolsillo** para no descontarla dos veces.
@@ -115,7 +117,8 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Más funciones
 - **Configurar → Apariencia:** claro, oscuro o automático, y seis paletas de color. Se guarda en cada teléfono.
-- **Configurar → Cuadre de saldos:** compara con tu app del banco y tu billetera. Queda anotado al confirmar, al ajustar o al registrar el gasto que faltaba.
+- **Íconos:** cada categoría tiene el suyo según el nombre; para cambiarlo, Configurar → Categorías → Emoji.
+- **Configurar → Cuadre de saldos (opcional):** la app no te lo recuerda. Compara con tu app del banco y tu billetera. Queda anotado al confirmar, al ajustar o al registrar el gasto que faltaba.
 - **Configurar → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
 - **Configurar → Ajuste de fijos e ingreso:** aumento de salario, arriendo, seguridad social.
 - **Plan → Recordatorios en el Calendario:** archivo de calendario con tus pagos fijos (en Android puede tocar importarlo en calendar.google.com).

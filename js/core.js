@@ -65,6 +65,20 @@
   /* Ciclo que contiene `date`.
      Con día de pago fijo: de ese día al anterior del mes siguiente.
      Automático (payday 0): desde el salario registrado hasta el siguiente; sin salarios, el mes calendario. */
+  /* Fecha en que la persona espera su próximo salario, si la escribió y sirve para el ciclo que abrió `anchor`.
+     Cuando registra ese salario, la fecha vieja queda a menos de 20 días del nuevo inicio y deja de contar sola. */
+  function plannedPay(state, anchor) {
+    const d = state.settings.nextPay, gap = d ? diffDays(anchor, d) : 0;
+    return gap >= 20 && gap <= 62 ? d : null;
+  }
+  // Próximo salario: { date, planned (la escribió la persona), late, min, max }. null si el ciclo no depende del salario.
+  function nextPay(state, today) {
+    if (state.settings.payday) return null;
+    const a = salaryAnchors(state).filter(d => d <= today).pop(); if (!a) return null;
+    const p = parse(a), planned = plannedPay(state, a), date = planned || mkDate(p.y, p.m + 1, p.d);
+    if (diffDays(date, today) > 15) return null; // meses sin registrar salario
+    return { date, planned: !!planned, late: today >= date, min: addDays(a, 20), max: addDays(a, 62) };
+  }
   function cycleOf(state, date) {
     const payday = state.settings.payday;
     if (payday) return cycleFor(date, payday);
@@ -73,20 +87,18 @@
     if (i < 0) return anchors.length && anchors[0] <= month.end ? span(month.start, addDays(anchors[0], -1)) : month;
     const a = anchors[i];
     if (anchors[i + 1]) return span(a, addDays(anchors[i + 1], -1));
-    const p = parse(a), expected = addDays(mkDate(p.y, p.m + 1, p.d), -1);
+    const p = parse(a), expected = addDays(plannedPay(state, a) || mkDate(p.y, p.m + 1, p.d), -1);
     if (date <= expected) return span(a, expected);
     if (diffDays(expected, date) <= 15) return span(a, date); // el salario se está demorando
     const after = addDays(expected, 1); // meses sin registrar salario: se vuelve al mes calendario
     return span(month.start > after ? month.start : after, month.end);
   }
-  function dueInCycle(day, cy) {
+  // Un ciclo largo (salario demorado) puede traer dos veces el mismo pago.
+  function duesInCycle(day, cy) {
     const sp = parse(cy.start);
-    for (const off of [0, 1]) {
-      const dt = mkDate(sp.y, sp.m + off, day);
-      if (dt >= cy.start && dt <= cy.end) return dt;
-    }
-    return null;
+    return [0, 1, 2].map(off => mkDate(sp.y, sp.m + off, day)).filter(dt => dt >= cy.start && dt <= cy.end);
   }
+  const dueInCycle = (day, cy) => duesInCycle(day, cy)[0] || null;
 
   // ---------- saldos ----------
   function txEffects(t) {
@@ -202,6 +214,8 @@
     const months = payoffMonths(balance, plan, d.rate);
     return { d, balance, original, progress, plan, cuotasLeft, months, principal, interestPaid, paid: pays.length };
   }
+  // Deuda anotada sin decir cuánto se debe: no está pagada, le falta el dato.
+  const lacksBalance = state => act(state.debts).filter(d => d.active !== false && !((d.original || 0) > 0 || (d.startBalance || 0) > 0));
   function avalanche(state) {
     return act(state.debts).filter(d => d.active !== false).map(d => debtInfo(state, d)).filter(i => i.balance > 0)
       .sort((a, b) => ((b.d.rate ?? -1) - (a.d.rate ?? -1)) || (a.balance - b.balance));
@@ -235,14 +249,19 @@
   function obligations(state, today) {
     const cy = cycleOf(state, today);
     const txs = live(state).filter(t => t.date >= cy.start && t.date <= cy.end);
-    return act(state.recurring).filter(r => r.active !== false).map(r => {
-      const due = dueInCycle(r.day, cy); if (!due) return null;
-      const paidTx = txs.find(t => t.recId === r.id) || paidEarly(state, r, due, cy);
-      if (!paidTx && settled(state, r)) return null;
-      if (!paidTx && state.setupDate && due < state.setupDate) return null; // vencía antes de usar la app
-      const daysTo = diffDays(today, due);
-      const status = paidTx ? 'paid' : daysTo < 0 ? 'overdue' : daysTo <= 3 ? 'soon' : 'pending';
-      return { rec: r, due, paidTx, daysTo, status, amount: paidTx ? paidTx.amount : r.amount };
+    return act(state.recurring).filter(r => r.active !== false).flatMap(r => {
+      const dues = duesInCycle(r.day, cy); if (!dues.length) return [];
+      const pays = txs.filter(t => t.recId === r.id); if (dues.length > 1) pays.sort((a, b) => a.date.localeCompare(b.date));
+      const early = !pays.length || dues.length > 1 ? paidEarly(state, r, dues[0], cy) : null;
+      if (early) pays.unshift(early);
+      return dues.map((due, n) => {
+        const paidTx = pays[n];
+        if (!paidTx && settled(state, r)) return null;
+        if (!paidTx && state.setupDate && due < state.setupDate) return null; // vencía antes de usar la app
+        const daysTo = diffDays(today, due);
+        const status = paidTx ? 'paid' : daysTo < 0 ? 'overdue' : daysTo <= 3 ? 'soon' : 'pending';
+        return { rec: r, due, paidTx, daysTo, status, amount: paidTx ? paidTx.amount : r.amount };
+      });
     }).filter(Boolean).sort((a, b) => a.due.localeCompare(b.due));
   }
   // Promedio por categoría variable: ciclos COMPLETOS posteriores al arranque (hasta 3).
@@ -347,10 +366,6 @@
       ? `Ahorro proyectado del ciclo ${money(pr.projectedSavings)} < meta ${money(pr.goal)}. Estás ${money(pr.goal - pr.projectedSavings)} por debajo.`
       : `A este ritmo gastarías ${money(-pr.projectedSavings)} más que tu ingreso del ciclo.` });
     if (state.setupDone) {
-      const last = (state.cuadres || []).filter(c => !c.deleted).map(c => c.date).sort().pop() || state.setupDate;
-      if (last && diffDays(last, today) > 7) out.push({ key: 'cuadre', level: 'info', act: 'cuadre', msg: `Hace ${diffDays(last, today)} días no cuadras saldos reales. Haz el cuadre en Configurar → Cuadre.` });
-    }
-    if (state.setupDone) {
       const ds = act(state.debts).filter(d => d.active !== false && (d.startBalance || 0) > 0);
       const old = ds.map(d => d.balAt || state.setupDate).filter(Boolean).sort()[0];
       if (old && diffDays(old, today) > 30) out.push({ key: 'debtsync', level: 'info', act: 'debtsUpdate', msg: `Hace más de 30 días no actualizas los saldos reales de tus deudas. Tócame para actualizarlos.` });
@@ -372,9 +387,12 @@
     if (al.length && !listed) return '⚠ Prioridad: ' + al[0].msg;
     const pr = projection(state, today);
     const av = avalanche(state)[0];
-    const surplus = pr.projectedSavings - pr.goal;
-    if (surplus >= 50000 && av && pr.incomeReceived > 0) {
-      return `Excedente proyectado del ciclo: ${money(surplus)} sobre tu meta. Método Avalancha: abónalo a ${av.d.name}${av.d.rate != null ? ` (tasa ${av.d.rate}% EA)` : ''}, la deuda de mayor prioridad.`;
+    // Un excedente proyectado no es plata en la mano: se sugiere abonar solo al final del ciclo y con lo que queda
+    // disponible después de los pagos pendientes y de seguir gastando igual hasta el próximo salario.
+    const u = upcoming(state, today);
+    const spare = Math.floor(Math.min(pr.projectedSavings - pr.goal, u.free - pr.daily * u.daysLeft - pr.goal) / 10000) * 10000;
+    if (spare >= 50000 && av && pr.incomeReceived > 0 && pr.elapsed >= 5 && u.daysLeft <= 7) {
+      return `Te sobrarían ${money(spare)} al terminar el ciclo, ya descontados tus pagos fijos y tu gasto diario. Si no esperas un gasto grande, puedes abonarlo a ${av.d.name}${av.d.rate != null ? ` (tasa ${av.d.rate}% EA)` : ''}, la deuda de mayor prioridad.`;
     }
     const since = addDays(today, -6);
     const small = live(state).filter(t => t.type === 'expense' && !t.recId && t.date >= since && (rootCat(state, t.cat) || {}).id === 'hormiga');
@@ -385,7 +403,7 @@
     }
     if (!live(state).some(t => t.date === today)) return 'Aún no registras movimientos hoy. Un minuto ahora evita descuadres después.';
     if (al.length) return 'Empieza por lo marcado en rojo arriba: es lo más urgente de hoy.';
-    return 'Todo dentro de lo planeado. Mantén el registro al día y revisa el cuadre cada semana.';
+    return 'Todo dentro de lo planeado. Sigue registrando como vas.';
   }
 
   // ---------- arranque, bolsillos y deudas ----------
@@ -507,7 +525,11 @@
     }
     for (const t of before) { const r = rows.get(spendKey(state, t)); if (r) r.prev = round2(r.prev + t.amount); }
     const list = [...rows.values()].sort((a, b) => b.amount - a.amount);
-    const rise = comparable ? list.filter(r => r.amount > r.prev).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0] || null : null;
+    // “Lo que más subió” mira solo gasto variable: un pago fijo o una deuda no son algo para corregir.
+    const loose = new Map();
+    const addLoose = (t, k) => { const c = t.type === 'expense' && !t.recId && rootCat(state, t.cat); if (!c || !c.variable) return; const r = loose.get(c.id) || loose.set(c.id, { name: c.name, amount: 0, prev: 0 }).get(c.id); r[k] = round2(r[k] + t.amount); };
+    between(cy.start, cy.end).forEach(t => addLoose(t, 'amount')); before.forEach(t => addLoose(t, 'prev'));
+    const rise = comparable ? [...loose.values()].filter(r => r.amount > r.prev).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0] || null : null;
     return { cycle: cy, prevCycle: prev, current, day, rows: list, rise,
       total: sum(list, r => r.amount),
       income: sum(live(state).filter(t => t.type === 'income' && t.date >= cy.start && t.date <= cy.end), t => t.amount),
@@ -741,6 +763,47 @@
     }
     return out.sort((a, b) => b.amount - a.amount);
   }
+  const NOTE_STOP = ['con', 'para', 'por', 'los', 'las', 'del', 'una', 'uno', 'que', 'sin', 'mis', 'pago', 'gasto', 'gaste', 'compra', 'compre', 'dos', 'tres'];
+  const noteWords = s => [...new Set(norm(s).split(' ').filter(w => w.length >= 3 && !NOTE_STOP.includes(w)).map(w => w.replace(/s$/, '')))];
+  const NOTE_HINTS = [
+    ['almuerzos', /\balmuerzos?\b/], ['salidas', /\b(cine|cervezas?|fiesta|bar|concierto)\b/], ['bancarios', /\b(cuota de manejo|comision)\b/],
+    ['servicios', /\b(energia|acueducto|internet|netflix|spotify|google|gmail|icloud)\b/], ['mercado', /\b(leche|huevos|arroz|pan)\b/], ['gasolina', /\btanque\w*/]
+  ];
+  /* Hasta `max` categorías probables para una nota, la mejor primero. Aprende de cómo se clasificaron las notas
+     anteriores (una palabra que siempre va a la misma categoría pesa más) y se apoya en nombres y palabras comunes. */
+  function suggestCats(state, note, max = 3) {
+    const words = noteWords(note), key = norm(note); if (!words.length) return [];
+    const cats = act(state.categories).filter(c => c.group !== 'debt'), known = new Set(cats.map(c => c.id)), score = {}, seen = {};
+    const add = (id, n) => { if (known.has(id)) score[id] = (score[id] || 0) + n; };
+    for (const t of live(state)) {
+      if (t.type !== 'expense' || !t.note || !known.has(t.cat)) continue;
+      if (norm(t.note) === key) add(t.cat, 2);
+      for (const w of noteWords(t.note)) if (words.includes(w)) { const s = seen[w] || (seen[w] = { n: 0, by: {} }); s.n++; s.by[t.cat] = (s.by[t.cat] || 0) + 1; }
+    }
+    for (const w of Object.keys(seen)) for (const id of Object.keys(seen[w].by)) add(id, seen[w].by[id] / (seen[w].n + 1));
+    for (const c of cats) if (noteWords(shortCat(c.name)).some(w => words.includes(w))) add(c.id, 1);
+    for (const [id, re] of KEYWORDS.concat(NOTE_HINTS)) if (re.test(key)) add(id, .6);
+    const rule = NOTE_DETAILS.find(r => r[1].test(key));
+    if (rule) { const d = details(state, 'hormiga').find(c => rule[1].test(norm(c.name))); add(d ? d.id : 'hormiga', .6); }
+    return Object.keys(score).filter(id => score[id] >= .3).sort((a, b) => score[b] - score[a]).slice(0, max);
+  }
+
+  // ---------- íconos de las categorías ----------
+  const CAT_ICONS = { mercado: '🛒', gasolina: '⛽', vivienda: '🏠', servicios: '💡', celular: '📱', segsoc: '🩺', bancarios: '🏦', almuerzos: '🍽️', hormiga: '🐜', transporte: '🚕', salidas: '🎉', salud: '💊', hogar: '🛋️', gym: '🏋️', otros: '📦', cursos: '🎓', inversion: '📈', libros: '📚' };
+  const ICON_WORDS = [
+    [/desayuno/, '🍳'], [/almuerzo/, '🍽️'], [/comida|cena|restaurante/, '🍔'], [/ropa|regalo/, '🎁'], [/nino|nina|hij|bebe/, '🧒'], [/colegio|jardin|universidad|maestria|pension/, '🎒'],
+    [/moto/, '🏍️'], [/carro|auto|vehiculo/, '🚗'], [/cuidado|peluquer|belleza|barber/, '💈'], [/suscripc|streaming/, '📺'], [/cigarr/, '🚬'], [/tinto|cafe/, '☕'], [/fruta/, '🍎'],
+    [/energiz/, '⚡'], [/gaseosa|bebida|jugo/, '🥤'], [/dulce|helado|postre|snack|mecato/, '🍦'], [/mascota|perro|gato|veterinar/, '🐾'], [/viaje|vacacion/, '✈️'], [/arriendo|vivienda|casa/, '🏠'],
+    [/seguro/, '🛡️'], [/impuesto/, '🧾'], [/deporte|futbol/, '⚽'], [/gimnasio|gym/, '🏋️'], [/parqueadero/, '🅿️'], [/familia/, '👨‍👩‍👧']
+  ];
+  const GROUP_ICONS = { surv: '🏠', life: '🎯', debt: '💳', edu: '📚' };
+  // El que eligió la persona; si no, uno según el nombre; un detalle sin pista usa el de su categoría.
+  function catIcon(state, id) {
+    const c = catById(state, id); if (!c) return '🧾';
+    if (c.icon) return c.icon;
+    const byName = (ICON_WORDS.find(x => x[0].test(norm(c.name))) || [])[1], root = rootCat(state, id);
+    return CAT_ICONS[c.id] || byName || (root !== c ? catIcon(state, root.id) : GROUP_ICONS[c.group] || '🧾');
+  }
   // Crea los detalles que falten y reclasifica. Devuelve lo necesario para deshacer.
   function applySuggestions(state, rows) {
     const created = [], before = [];
@@ -840,6 +903,7 @@
       if (s.name != null) s.name = String(s.name).slice(0, 60);
       out.settings = s;
     }
+    if (out.settings && out.settings.nextPay != null && !isDate(out.settings.nextPay)) delete out.settings.nextPay;
     if (out.setupDate != null && !isDate(out.setupDate)) delete out.setupDate;
     return out;
   }
@@ -930,5 +994,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, noteSuggestions, applySuggestions, monthsToFree, simulable, simulate };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, noteSuggestions, applySuggestions, suggestCats, catIcon, lacksBalance, nextPay, monthsToFree, simulable, simulate };
 });

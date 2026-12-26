@@ -1042,6 +1042,68 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
+def test_nota_salario_iconos_y_deuda_sin_saldo(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    page.evaluate("() => { Core.saveCategory(window.__app.S, { id: 'c_t', parent: 'hormiga', name: 'Tinto' }); }")
+
+    # la nota propone y la persona toca: nada queda marcado solo
+    page.locator("#tabbar [data-act=new]").tap()
+    page.fill(".amountin", "1500")
+    page.locator("#sheet [data-f=note]").press_sequentially("tinto")
+    expect(page.locator("[data-act=pickSug]")).to_have_text(["☕ Gasto hormiga › Tinto"])
+    expect(page.locator("[data-act=pickCat].on")).to_have_count(0)
+    expect(page.locator("#sheet [data-f=note]")).to_be_focused()
+    page.locator("[data-act=pickSug]").tap()
+    expect(page.locator("[data-act=pickSug]")).to_have_count(0)
+    expect(page.locator("[data-act=pickSub].on")).to_have_text("☕ Tinto")
+    page.locator("#sheet [data-act=txSave]").tap()
+    last = state(page)["tx"][-1]
+    assert (last["cat"], last["group"], last["amount"], last["note"]) == ("c_t", "life", 1500, "tinto"), last
+
+    # el emoji se puede cambiar y se ve en la lista
+    page.locator("#tabbar [data-t=more]").tap()
+    expect(page.locator(".li[data-act=cuadre]")).to_contain_text("Opcional")
+    page.locator("[data-act=cfgList][data-k=cat]").tap()
+    page.locator("#sheet .item.sub", has_text="Tinto").tap()
+    page.fill("#gform [name=icon]", "🫖")
+    page.locator("[data-act=formSave]").tap()
+    expect(page.locator("#sheet .item.sub .ico")).to_have_text("🫖")
+    close_sheet(page)
+
+    # próximo salario: cambia hasta cuándo alcanza y cuánto por día
+    page.evaluate("() => window.__app.S.tx.push({ id: 's1', type: 'income', cat: 'Salario', account: 'bank', amount: 3000000, date: Core.todayStr(), updated: Date.now() })")
+    page.locator("#tabbar [data-t=plan]").tap()
+    expect(page.locator(".payline")).to_contain_text("estimado")
+    per_day = page.locator(".perday b").inner_text()
+    page.locator(".payline").tap()
+    page.fill("#npdate", page.evaluate("Core.addDays(Core.todayStr(), 5)"))
+    page.locator("[data-act=nextPaySave]").tap()
+    expect(page.locator("#toast")).to_contain_text("20 días")
+    late = page.evaluate("Core.addDays(Core.todayStr(), 45)")
+    page.fill("#npdate", late)
+    expect(page.locator("#npview")).to_contain_text("45 días")
+    page.locator("[data-act=nextPaySave]").tap()
+    assert state(page)["settings"]["nextPay"] == late
+    expect(page.locator(".perday")).to_contain_text("45 días")
+    assert page.locator(".perday b").inner_text() != per_day
+    page.locator(".payline").tap()
+    page.locator("[data-act=nextPayAuto]").tap()
+    expect(page.locator(".perday b")).to_have_text(per_day)
+
+    # una deuda sin saldo pide el dato en vez de salir como pagada
+    page.evaluate("() => window.__app.S.debts.push({ id: 'd_x', name: 'Familiar', kind: 'saldo', startBalance: 0, original: 0, plan: 100, active: true, updated: Date.now() })")
+    page.locator("[data-act=planTab][data-k=debts]").tap()
+    expect(page.locator("#app")).not_to_contain_text("Pagadas")
+    page.locator(".alert", has_text="Familiar").tap()
+    expect(page.locator("#gform [name=name]")).to_have_value("Familiar")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_cuadre_bolsillo_y_notas(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -1196,7 +1258,7 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     expect(page.locator("[data-act=pickSub]")).to_have_count(0)
     page.fill(".amountin", "2000")
     page.click("[data-act=pickCat][data-v=hormiga]")
-    expect(page.locator("[data-act=pickSub]")).to_have_text(["Tinto", "Fruta"])
+    expect(page.locator("[data-act=pickSub]")).to_have_text(["☕ Tinto", "🍎 Fruta"])
     page.click(f"[data-act=pickSub][data-v='{tinto}']")
     page.click(f"[data-act=pickSub][data-v='{tinto}']")  # tocar otra vez lo quita
     expect(page.locator("[data-act=pickSub].on")).to_have_count(0)
@@ -1270,6 +1332,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

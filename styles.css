@@ -213,6 +213,8 @@ svg.chart .dot-out{fill:var(--c-out);stroke:var(--card);stroke-width:2}
 .free{border-top:4px solid var(--ac)}
 .free.neg{border-top-color:var(--dg)}.free.neg .total{color:var(--dg)}
 .perday{font-size:14.5px;margin-bottom:6px}
+.payline{display:block;width:100%;text-align:left;font:inherit;font-size:13.5px;color:inherit;background:var(--chip);border:0;border-radius:12px;padding:9px 12px;margin:4px 0 8px}
+.sug{margin-top:-4px}.sug .chipb{border-color:var(--ac)}
 .free .prog+.bar{margin-bottom:10px}
 .calc{border-top:1px solid var(--line);margin:10px 0 8px;padding-top:8px;font-size:14px}
 .calc div{display:flex;justify-content:space-between;padding:2px 0}.calc span{color:var(--mut)}

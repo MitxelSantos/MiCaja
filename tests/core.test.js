@@ -139,6 +139,75 @@ t('notas: agrupa el gasto hormiga, crea los detalles y se puede repetir sin dupl
   assert.deepStrictEqual(Core.noteSuggestions(s), []); // lo que no reconoce se queda como estaba
   add('tinto', 1000); assert.strictEqual(Core.noteSuggestions(s)[0].cat, r.created.find(id => Core.catLabel(s, id).includes('Tinto')));
 });
+t('próximo salario: la fecha escrita mueve el fin del ciclo, y al registrar el salario deja de contar', () => {
+  const s = base(); s.settings.payday = 0; s.debts = [];
+  s.recurring = [{ id: 'r', name: 'Plan', amount: 50000, day: 23, account: 'bank', active: true, group: 'surv', cat: 'celular', updated: 0 }];
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 900000, cat: 'Salario', date: '2026-12-17' }));
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 50000, group: 'surv', cat: 'celular', recId: 'r', date: '2026-12-20' }));
+  const T = '2026-12-25';
+  assert.deepStrictEqual([Core.nextPay(s, T).date, Core.nextPay(s, T).planned, Core.cycleOf(s, T).end], ['2027-01-17', false, '2027-01-16']);
+  const before = Core.upcoming(s, T);
+  s.settings.nextPay = '2027-01-25';
+  const u = Core.upcoming(s, T);
+  assert.deepStrictEqual([u.cycle.end, u.daysLeft], ['2027-01-24', 31]);
+  assert.ok(u.perDay < before.perDay);
+  assert.deepStrictEqual(Core.obligations(s, T).map(o => [o.due, o.status]), [['2026-12-23', 'paid'], ['2027-01-23', 'pending']]); // cabe dos veces
+  s.tx.push(tx({ type: 'expense', account: 'bank', amount: 50000, group: 'surv', cat: 'celular', recId: 'r', date: '2027-01-22' }));
+  assert.ok(Core.obligations(s, T).every(o => o.status === 'paid'));
+  assert.strictEqual(Core.nextPay(s, '2027-01-26').late, true);
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 900000, cat: 'Salario', date: '2027-01-22' }));
+  assert.deepStrictEqual([Core.cycleOf(s, T).end, Core.cycleOf(s, '2027-01-23').end, Core.nextPay(s, '2027-01-23').planned], ['2027-01-21', '2027-02-21', false]);
+  s.settings.nextPay = '2029-01-01'; assert.strictEqual(Core.cycleOf(s, '2027-01-23').end, '2027-02-21'); // fecha absurda: se ignora
+  assert.strictEqual(Core.sanitize({ settings: { nextPay: '<b>' } }).settings.nextPay, undefined);
+  s.settings.payday = 13; assert.strictEqual(Core.nextPay(s, T), null);
+});
+t('sugerencia de abono: solo al final del ciclo y con plata que de verdad sobra', () => {
+  const s = dailyCase(0); s.accounts.forEach(a => { a.opening = 0; });
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 3000000, cat: 'Otro ingreso', date: '2026-12-01' }));
+  const says = d => Core.suggestion(s, d, true).includes('Te sobrarían');
+  assert.strictEqual(says('2026-12-10'), false);
+  assert.strictEqual(says('2026-12-28'), true);
+  s.accounts.find(a => a.id === 'seguro').locked = true;
+  s.tx.push(tx({ type: 'transfer', account: 'bank', to: 'seguro', amount: 3780000, date: '2026-12-02' })); // apartada: no sobra
+  assert.strictEqual(says('2026-12-28'), false);
+});
+t('el cuadre es opcional: no se recuerda', () => {
+  const s = base(); s.setupDate = '2026-01-01';
+  assert.ok(!Core.alerts(s, '2026-12-02').some(a => /cuadre/i.test(a.key + a.msg)));
+});
+t('deuda sin saldo: le falta el dato, no está pagada', () => {
+  const s = base(), d = s.debts.find(x => x.id === 'd_tarjeta');
+  assert.deepStrictEqual(Core.lacksBalance(s).map(x => x.id), ['d_tarjeta']);
+  d.original = d.startBalance = 100; s.tx.push(tx({ type: 'debt', debtId: d.id, account: 'bank', amount: 100 }));
+  assert.deepStrictEqual(Core.lacksBalance(s), []);
+});
+t('lo que más subió: ignora pagos fijos, deudas y categorías fijas', () => {
+  const s = base(); s.setupDate = '2026-09-01';
+  const g = (cat, amount, date, extra) => s.tx.push(tx(Object.assign({ type: 'expense', account: 'bank', group: 'life', cat, amount, date }, extra)));
+  g('otros', 1000, '2026-10-14'); g('salidas', 5000, '2026-11-14'); g('segsoc', 700000, '2026-11-14', { group: 'surv' }); g('hogar', 400000, '2026-11-14', { recId: 'r_gym' });
+  s.tx.push(tx({ type: 'debt', debtId: 'd_estudio', account: 'bank', amount: 300000, date: '2026-11-14' }));
+  assert.strictEqual(Core.spending(s, '2026-12-02').rise.name, 'Salidas / ocio');
+});
+t('la nota sugiere la categoría: aprende, usa nombres y palabras comunes', () => {
+  const s = base(), add = (note, cat) => s.tx.push(tx({ type: 'expense', account: 'cash', amount: 1000, group: 'life', cat, note }));
+  assert.deepStrictEqual(Core.suggestCats(s, ''), []);
+  assert.deepStrictEqual(Core.suggestCats(s, 'zzz'), []);
+  assert.strictEqual(Core.suggestCats(s, 'Tanqueada full')[0], 'gasolina');
+  assert.strictEqual(Core.suggestCats(s, 'tinto')[0], 'hormiga');
+  Core.saveCategory(s, { id: 'c_t', name: 'Tinto', parent: 'hormiga' });
+  assert.strictEqual(Core.suggestCats(s, 'Un tinto')[0], 'c_t');
+  add('Empanada de la esquina', 'almuerzos'); add('empanadas', 'almuerzos');
+  assert.strictEqual(Core.suggestCats(s, 'empanada')[0], 'almuerzos');
+  s.categories.find(c => c.id === 'almuerzos').deleted = true;
+  assert.ok(!Core.suggestCats(s, 'empanada').includes('almuerzos'));
+});
+t('íconos: el elegido gana; si no, por nombre o por categoría', () => {
+  const s = base();
+  Core.saveCategory(s, { id: 'c1', name: 'Mascotas', group: 'life' }); Core.saveCategory(s, { id: 'c2', name: 'Xyz', parent: 'c1' }); Core.saveCategory(s, { id: 'c3', name: 'Xyz', group: 'edu' });
+  assert.deepStrictEqual(['mercado', 'c1', 'c2', 'c3', 'no'].map(id => Core.catIcon(s, id)), ['🛒', '🐾', '🐾', '📚', '🧾']);
+  Core.saveCategory(s, { id: 'c1', name: 'Mascotas', group: 'life', icon: '🐈' });
+  assert.strictEqual(Core.catIcon(s, 'c2'), '🐈');
+});
 t('impacto de un gasto (alerta inmediata)', () => {
   const s = base(); s.settings.savingsGoal = 0;
   s.tx.push(tx({ type: 'income', account: 'bank', amount: 4000000, cat: 'Salario', date: '2026-11-13' }));
