@@ -95,6 +95,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Favorito de un toque:** Configurar → Favoritos, y en Categoría elige el detalle (aparece con ↳). Con monto fijo se guarda al tocarlo.
 - **Ver:** Movimientos → En qué se va muestra el total de la categoría; al tocarla sale cuánto fue en cada detalle y lo que quedó "Sin detalle".
 - **Clasificar lo ya guardado:** en esa misma pantalla, **Clasificar varios** → marca los movimientos (o busca una nota y usa Marcar todos) → elige a dónde → **Mover**. Sirve también para pasar a otra categoría lo que no era gasto hormiga. El aviso trae **Deshacer**. Si faltan movimientos viejos, toca **Todas las fechas**.
+- **Separar según mis notas:** al tocar Gasto hormiga en En qué se va, la app lee tus notas y propone detalles (Cigarrillo, Tinto y café, Fruta…). Desmarcas lo que no quieras y los crea y ordena de una vez, con **Deshacer**.
 - **Convertir** una categoría que ya tenías (por ejemplo "Tinto") en detalle: tócala en Categorías y cambia "Es un detalle de". Sus gastos pasan a contar dentro de la principal.
 - Un teléfono con la versión anterior no pierde nada, pero ve cada detalle como una categoría aparte.
 
@@ -102,6 +103,8 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Libre** = lo disponible hoy menos los pagos fijos pendientes del ciclo. Lo que ya está apartado en un bolsillo para un pago no se descuenta otra vez.
 - No suma ingresos que todavía no llegan. Sin salario registrado, calcula hasta fin de mes.
 - Si en la cuenta de la que sale un pago no hay suficiente, te dice cuánto pasar.
+- Si ya apartaste la plata de un pago en un bolsillo con nombre parecido, te ofrece **Pagar desde ese bolsillo** para no descontarla dos veces.
+- **Si sigues a este ritmo:** los gastos grandes y sueltos (un arreglo, un regalo) cuentan como gastados, pero no se repiten como si fueran de todos los días. Necesita al menos 10 gastos registrados.
 
 ## Bolsillos, deudas, pagos fijos y ciclo
 - **Bolsillos:** **Configurar → Bolsillos → ＋ Agregar**. Eliges de qué cuenta es, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
@@ -112,7 +115,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Más funciones
 - **Configurar → Apariencia:** claro, oscuro o automático, y seis paletas de color. Se guarda en cada teléfono.
-- **Configurar → Cuadre de saldos:** compara con tu app del banco y tu billetera.
+- **Configurar → Cuadre de saldos:** compara con tu app del banco y tu billetera. Queda anotado al confirmar, al ajustar o al registrar el gasto que faltaba.
 - **Configurar → Importar extracto del banco:** CSV o TXT; revisas columnas y movimientos antes de guardar. Lo ya registrado y lo anterior a tu saldo inicial queda desmarcado.
 - **Configurar → Ajuste de fijos e ingreso:** aumento de salario, arriendo, seguridad social.
 - **Plan → Recordatorios en el Calendario:** archivo de calendario con tus pagos fijos (en Android puede tocar importarlo en calendar.google.com).

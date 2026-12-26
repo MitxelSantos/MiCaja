@@ -1042,6 +1042,65 @@ def test_renueva_datos_de_fabrica_sin_usar(p, browsers, url):
     ctx.close()
 
 
+def test_cuadre_bolsillo_y_notas(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+
+    # registrar el gasto que faltaba también deja anotado el cuadre
+    def missing_expense(real, amount=None):
+        page.locator("#tabbar [data-t=more]").tap()
+        page.locator(".li[data-act=cuadre]").tap()
+        page.fill("[data-cu=cash]", real)
+        page.locator("[data-act=cuExp][data-id=cash]").tap()
+        if amount:
+            page.fill(".amountin", amount)
+        page.locator("#sheet [data-act=txSave]").tap()
+        expect(page.locator("#sheet")).to_have_count(0)
+
+    missing_expense("70000")
+    cu = state(page)["cuadres"]
+    assert [(c["account"], c["computed"], c["real"], c["diff"]) for c in cu] == [("cash", 80000, 70000, -10000)], cu
+    missing_expense("60000", "4000")  # solo registró una parte: el saldo sigue sin cuadrar
+    assert len(state(page)["cuadres"]) == 1
+
+    # un pago con la plata ya apartada en su bolsillo se puede pagar desde ahí
+    page.evaluate("""() => { const S = window.__app.S, d = new Date().getDate();
+      S.recurring.push({ id: 'r_v', name: 'Cuota del viaje', amount: 500000, day: d, account: 'bank', active: true, group: 'life', cat: 'otros', updated: Date.now() }); }""")
+    page.locator("#tabbar [data-t=plan]").tap()
+    free = page.locator(".card.free .total").inner_text()
+    page.locator("[data-act=usePocket]").tap()
+    expect(page.locator("[data-act=usePocket]")).to_have_count(0)
+    expect(page.locator(".card.free")).to_contain_text("Ya apartado en bolsillos")
+    assert page.locator(".card.free .total").inner_text() != free
+    page.locator("[data-act=toastAct]").tap()
+    assert state(page)["recurring"][-1]["account"] == "bank"
+
+    # Gasto hormiga se separa leyendo las notas
+    page.evaluate("""() => ['tinto', 'Tinto y cigarrillo', 'mango', 'sin pista'].forEach((note, i) => window.__app.S.tx.push(
+      { id: 'n' + i, type: 'expense', date: Core.todayStr(), account: 'cash', amount: 1000 * (i + 1), group: 'life', cat: 'hormiga', note, updated: Date.now() }))""")
+    page.locator("#tabbar [data-t=mov]").tap()
+    page.locator(".hbar", has_text="hormiga").tap()
+    page.locator("[data-act=notes]").tap()
+    expect(page.locator("#sugbox .item")).to_have_count(3)
+    page.locator("#sugbox .item", has_text="Fruta").tap()
+    page.locator("[data-act=notesApply]").tap()
+    S = state(page)
+    names = {c["id"]: c["name"] for c in S["categories"]}
+    assert [names[t["cat"]] for t in S["tx"][-4:]][:2] == ["Tinto y café", "Cigarrillo"]
+    assert [t["cat"] for t in S["tx"][-2:]] == ["hormiga", "hormiga"]
+    page.locator("[data-act=toastAct]").tap()
+    S = state(page)
+    assert all(t["cat"] == "hormiga" for t in S["tx"][-4:])
+    assert all(c.get("deleted") for c in S["categories"] if c.get("parent"))
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0, f"la pantalla se sale {overflow}px"
+    assert not errors, errors
+    ctx.close()
+
+
 def test_filas_se_abren_con_el_dedo(p, browsers, url):
     # page.click usa el mouse y no ve este fallo: en el iPhone las filas hay que probarlas con tap()
     ctx = iphone(p, browsers["webkit"], service_workers="block")
@@ -1211,6 +1270,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

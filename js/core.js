@@ -296,6 +296,14 @@
   }
 
   // ---------- proyección y alertas ----------
+  // Un gasto grande y suelto (un arreglo, un regalo, un pago de todo el mes) no es ritmo diario: ya cuenta como
+  // gastado, pero repetirlo cada día daría una alarma falsa. Límite: muy por encima de lo usual en 60 días.
+  function bigLimit(state, today) {
+    const xs = live(state).filter(t => t.type === 'expense' && !t.recId && t.date <= today && t.date > addDays(today, -60)).map(t => t.amount).sort((a, b) => a - b);
+    if (xs.length < 10) return Infinity; // con pocos datos no se puede saber qué es lo usual
+    const q = p => xs[Math.floor((xs.length - 1) * p)];
+    return Math.max(q(.75) + 3 * (q(.75) - q(.25)), 3 * q(.75));
+  }
   function projection(state, today) {
     const sm = cycleSummary(state, today), cy = sm.cycle;
     const obs = obligations(state, today);
@@ -303,12 +311,14 @@
     const income = sm.income > 0 ? sm.income : (state.settings.expectedIncome || 0);
     const elapsed = diffDays(cy.start, today) + 1;
     const daysLeft = Math.max(0, diffDays(today, cy.end));
-    const varSpent = sum(sm.txs.filter(t => t.type === 'expense' && !t.recId), t => t.amount);
+    const vars = sm.txs.filter(t => t.type === 'expense' && !t.recId), limit = elapsed >= 5 ? bigLimit(state, today) : Infinity; // antes del día 5 no se mide el ritmo
+    const bigTx = vars.filter(t => t.amount > limit), big = { count: bigTx.length, amount: round2(sum(bigTx, t => t.amount)) };
+    const varSpent = sum(vars, t => t.amount) - big.amount;
     const varBudget = sum(sm.rows.filter(r => r.variable), r => r.budget || 0);
     const daily = elapsed >= 5 ? varSpent / elapsed : varBudget / cy.days;
     const projectedSpend = round2(sm.spent + pendingTotal + Math.round(daily * daysLeft));
     const projectedSavings = round2(income - projectedSpend);
-    return { income, incomeReceived: sm.income, spent: sm.spent, pendingTotal, daily, daysLeft, projectedSpend, projectedSavings, goal: state.settings.savingsGoal || 0, elapsed };
+    return { income, incomeReceived: sm.income, spent: sm.spent, pendingTotal, daily, big, daysLeft, projectedSpend, projectedSavings, goal: state.settings.savingsGoal || 0, elapsed };
   }
   function alerts(state, today) {
     const out = []; const L = { danger: 0, warn: 1, info: 2 };
@@ -509,6 +519,14 @@
   /* ¿Alcanza? Parte de lo disponible hoy y resta, en orden de vencimiento, los pagos pendientes del ciclo.
      Lo que ya está apartado en un bolsillo para ese pago no se resta del disponible.
      No supone ingresos que todavía no han llegado. */
+  // Bolsillo que parece ser de un pago fijo (comparten una palabra del nombre) y ya tiene toda la plata.
+  // Solo se sugiere: mientras el pago salga de otra cuenta, ese dinero se descuenta dos veces.
+  const NAME_FILL = ['bolsillo', 'pago', 'cuota', 'plan', 'para', 'ahorro'];
+  function pocketFor(state, rec, kept) {
+    const words = s => norm(s).split(' ').filter(w => w.length >= 4 && !NAME_FILL.includes(w));
+    const mine = new Set(words(rec.name).concat(words((catById(state, rec.cat) || {}).name)));
+    return act(state.accounts).find(a => a.kind === 'pocket' && a.locked && a.id !== rec.account && (kept[a.id] || 0) >= rec.amount && words(a.name).some(w => mine.has(w))) || null;
+  }
   function upcoming(state, today) {
     const cy = cycleOf(state, today), tt = totals(state), left = {}, kept = {};
     for (const a of act(state.accounts)) { left[a.id] = tt.byAccount[a.id]; if (a.locked) kept[a.id] = Math.max(0, tt.byAccount[a.id]); }
@@ -520,7 +538,8 @@
       free = round2(free - (o.amount - covered));
       let missing = 0; // lo que no alcanza en la cuenta de la que sale este pago
       if (id in left) { left[id] = round2(left[id] - o.amount); missing = Math.min(o.amount, Math.max(0, -left[id])); }
-      return Object.assign({}, o, { covered, after: free, missing });
+      const pocket = covered ? null : pocketFor(state, o.rec, kept);
+      return Object.assign({}, o, { covered, after: free, missing, pocket: pocket && pocket.id });
     });
     const daysLeft = diffDays(today, cy.end) + 1; // contando hoy
     return { cycle: cy, available: tt.available, pending: sum(items, i => i.amount), reserved: sum(items, i => i.covered),
@@ -698,6 +717,40 @@
     for (const [id, re] of KEYWORDS) { const c = cats.find(x => x.id === id); if (c && re.test(key)) return { group: c.group, cat: c.id }; }
     return { group: 'life', cat: 'otros' };
   }
+  // Detalles de Gasto hormiga reconocibles en las notas. Si una nota nombra varios, gana el primero de la lista.
+  const NOTE_DETAILS = [
+    ['Cigarrillo', /\bcigarr\w*/], ['Energizante', /\b(vive|speed max|red bull|monster|energizante)\b/],
+    ['Tinto y café', /\b(tintos?|pintados?|cafes?|capuchinos?)\b/], ['Fruta', /\b(frutas?|mangos?|pina|bananos?|fresas?|sandia|papaya)\b/],
+    ['Gaseosas y bebidas', /\b(gaseosas?|coca|pepsi|bebidas?|jugos?|electrolit|gatorade)\b/], ['Dulces y helados', /\b(helados?|dulces?|chocolates?|galletas?|postres?|mecato|snacks?)\b/]
+  ];
+  // Lo que se anotó en Gasto hormiga sin detalle, agrupado por lo que dice la nota.
+  // cat: detalle o categoría que ya existe; null = habría que crear el detalle.
+  function noteSuggestions(state) {
+    const home = act(state.categories).find(c => c.id === 'hormiga'); if (!home || rootCat(state, home.id) !== home) return [];
+    const subs = details(state, home.id), trans = act(state.categories).find(c => c.id === 'transporte'), out = [];
+    const add = (name, cat, t) => { let r = out.find(x => x.name === name); if (!r) out.push(r = { name, cat, ids: [], count: 0, amount: 0 }); r.ids.push(t.id); r.count++; r.amount = round2(r.amount + t.amount); };
+    for (const t of live(state)) {
+      if (t.type !== 'expense' || t.cat !== home.id) continue;
+      const n = norm(t.note);
+      if (trans && /\b(parqueaderos?|peajes?|taxis?|uber|didi)\b/.test(n)) { add(shortCat(trans.name), trans.id, t); continue; }
+      const own = subs.find(c => norm(c.name) && (' ' + n + ' ').includes(' ' + norm(c.name) + ' '));
+      if (own) { add(own.name, own.id, t); continue; }
+      const rule = NOTE_DETAILS.find(r => r[1].test(n)); if (!rule) continue;
+      const same = subs.find(c => rule[1].test(norm(c.name)));
+      add(same ? same.name : rule[0], same ? same.id : null, t);
+    }
+    return out.sort((a, b) => b.amount - a.amount);
+  }
+  // Crea los detalles que falten y reclasifica. Devuelve lo necesario para deshacer.
+  function applySuggestions(state, rows) {
+    const created = [], before = [];
+    for (const r of rows) {
+      let id = r.cat;
+      if (!id) { id = uid(); saveCategory(state, { id, name: r.name, parent: 'hormiga', variable: true, budget: 0, useAvg: true }); created.push(id); }
+      before.push(...reclassify(state, r.ids, id));
+    }
+    return { created, before };
+  }
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
   // Movimientos candidatos a partir del extracto, marcando los que no conviene importar.
   function importCandidates(state, rows, map, account, today) {
@@ -827,7 +880,7 @@
     L.push(mdTable(['Cuenta', 'Tipo', 'Saldo calculado'], act(state.accounts).map(a => [a.name, a.kind + (a.locked ? ' (bloqueado)' : ''), money(tt.byAccount[a.id])])), '');
     const budgets = !!state.settings.useBudgets;
     L.push(budgets ? '## Ciclo actual — presupuesto vs ejecución' : '## Ciclo actual — en qué se va');
-    L.push(`Ingresos recibidos: ${money(sm.income)} · Ingreso esperado: ${state.settings.expectedIncome ? money(state.settings.expectedIncome) : 'sin definir'} · Gastado (incl. deudas): ${money(sm.spent)} · Meta de ahorro: ${money(pr.goal)} · Ahorro proyectado: ${pr.income > 0 ? money(pr.projectedSavings) : 'sin ingreso registrado'}`, '');
+    L.push(`Ingresos recibidos: ${money(sm.income)} · Ingreso esperado: ${state.settings.expectedIncome ? money(state.settings.expectedIncome) : 'sin definir'} · Gastado (incl. deudas): ${money(sm.spent)} · Meta de ahorro: ${money(pr.goal)} · Ahorro proyectado: ${pr.income > 0 ? money(pr.projectedSavings) : 'sin ingreso registrado'}${pr.big.count ? ` · Ritmo diario: ${money(Math.round(pr.daily))}, sin contar ${pr.big.count} ${pr.big.count === 1 ? 'gasto grande' : 'gastos grandes'} (${money(pr.big.amount)})` : ''}`, '');
     if (budgets) {
       L.push(mdTable(['Grupo', 'Categoría', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.flatMap(g => sm.rows.filter(r => r.group === g && (r.budget > 0 || r.spent > 0)).map(r => [GROUPS[g], r.name, money(r.budget), money(r.spent), pctStr(r.pct)]))), '');
       L.push(mdTable(['Grupo', 'Presupuesto', 'Gastado', '% ejec.'], GROUP_ORDER.map(g => [GROUPS[g], money(sm.byGroup[g].budget), money(sm.byGroup[g].spent), pctStr(sm.byGroup[g].pct)])), '');
@@ -877,5 +930,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, monthsToFree, simulable, simulate };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, noteSuggestions, applySuggestions, monthsToFree, simulable, simulate };
 });

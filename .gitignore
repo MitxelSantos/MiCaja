@@ -7,3 +7,5 @@ test-results/
 datos-personales*.json
 micaja-respaldo-*.json
 micaja-*.csv
+micaja-*.json
+Resumen_para_Claude*.md

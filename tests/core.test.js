@@ -90,6 +90,55 @@ t('ahorro proyectado y meta rota', () => {
   s.settings.savingsGoal = 99999999;
   assert.ok(Core.alerts(s, '2026-12-02').some(a => a.key === 'savings'));
 });
+// 12 gastos diarios de 10.000 a 21.000 y uno grande, en un ciclo que arranca el 1 de diciembre
+function dailyCase(big) {
+  const s = base(); s.settings.payday = 1; s.settings.savingsGoal = 0; s.recurring = [];
+  s.tx.push(tx({ type: 'income', account: 'bank', amount: 1000000, cat: 'Salario', date: '2026-12-01' }));
+  for (let i = 0; i < 12; i++) s.tx.push(tx({ type: 'expense', account: 'bank', amount: 10000 + i * 1000, group: 'life', cat: 'otros', date: Core.addDays('2026-12-01', i % 10) }));
+  if (big) s.tx.push(tx({ type: 'expense', account: 'bank', amount: big, group: 'life', cat: 'otros', date: '2026-12-05' }));
+  return s;
+}
+t('proyección: un gasto grande cuenta como gastado, pero no se repite cada día', () => {
+  const a = Core.projection(dailyCase(0), '2026-12-10'), b = Core.projection(dailyCase(400000), '2026-12-10');
+  assert.strictEqual(a.big.count, 0);
+  assert.deepStrictEqual(b.big, { count: 1, amount: 400000 });
+  assert.strictEqual(b.daily, a.daily);
+  assert.strictEqual(a.projectedSavings - b.projectedSavings, 400000);
+  assert.ok(!Core.alerts(dailyCase(400000), '2026-12-10').some(x => x.key === 'savings'));
+  assert.ok(Core.exportSummary(dailyCase(400000), '2026-12-10').includes('sin contar 1 gasto grande ($400.000)'));
+});
+t('proyección: los primeros días no habla de ritmo ni de gastos grandes', () => {
+  assert.strictEqual(Core.projection(dailyCase(400000), '2026-12-10').big.count, 1);
+  const s = dailyCase(400000); s.tx.forEach(x => { x.date = '2026-12-01'; });
+  assert.strictEqual(Core.projection(s, '2026-12-02').big.count, 0);
+});
+t('proyección: con pocos gastos no se descarta ninguno', () => {
+  const s = dailyCase(400000); s.tx = s.tx.filter(x => x.type === 'income' || x.amount === 400000 || x.amount < 14000);
+  assert.strictEqual(Core.projection(s, '2026-12-10').big.count, 0);
+});
+t('lo que viene: sugiere el bolsillo que ya tiene la plata del pago', () => {
+  const s = base(), r = s.recurring.find(x => x.id === 'r_seguro'); r.account = 'bank';
+  const item = () => Core.upcoming(s, '2026-12-02').items.find(i => i.rec.id === 'r_seguro');
+  assert.strictEqual(item().pocket, 'seguro');
+  const free = Core.upcoming(s, '2026-12-02').free;
+  r.account = item().pocket;
+  assert.strictEqual(item().pocket, null);
+  assert.strictEqual(Core.upcoming(s, '2026-12-02').free, free + 600000);
+  r.account = 'bank'; s.accounts.find(a => a.id === 'seguro').opening = 599999; // no alcanza: no se sugiere
+  assert.strictEqual(item().pocket, null);
+});
+t('notas: agrupa el gasto hormiga, crea los detalles y se puede repetir sin duplicar', () => {
+  const s = base(), add = (note, amount, cat) => s.tx.push(tx({ type: 'expense', account: 'cash', amount, group: 'life', cat: cat || 'hormiga', note }));
+  add('Tinto', 1500); add('Pintado y cigarrillo', 3000); add('Piña', 4000); add('Parqueadero', 2000); add('algo raro', 900); add('Tinto', 5000, 'salidas');
+  Core.saveCategory(s, { id: 'c_f', name: 'Fruta', parent: 'hormiga' });
+  const rows = Core.noteSuggestions(s), by = Object.fromEntries(rows.map(r => [r.name, [r.cat, r.count, r.amount]]));
+  assert.deepStrictEqual(by, { Fruta: ['c_f', 1, 4000], Cigarrillo: [null, 1, 3000], 'Transporte / apps': ['transporte', 1, 2000], 'Tinto y café': [null, 1, 1500] });
+  const total = Core.totals(s).total, r = Core.applySuggestions(s, rows);
+  assert.strictEqual(r.created.length, 2); assert.strictEqual(r.before.length, 4);
+  assert.strictEqual(Core.totals(s).total, total);
+  assert.deepStrictEqual(Core.noteSuggestions(s), []); // lo que no reconoce se queda como estaba
+  add('tinto', 1000); assert.strictEqual(Core.noteSuggestions(s)[0].cat, r.created.find(id => Core.catLabel(s, id).includes('Tinto')));
+});
 t('impacto de un gasto (alerta inmediata)', () => {
   const s = base(); s.settings.savingsGoal = 0;
   s.tx.push(tx({ type: 'income', account: 'bank', amount: 4000000, cat: 'Salario', date: '2026-11-13' }));

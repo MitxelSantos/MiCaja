@@ -323,7 +323,7 @@
         if (hasSubs && pool.length) head = `<div class="card subs">${line('*', 'Todo', C.sum(pool, x => x.amount), pool.length)}${parts.map(p => line(p.id, p.name, p.amount, p.count)).join('')}</div>`;
         sel = v.sel;
         if (pool.length) head += sel ? '<div class="row selbar"><button class="btn sm" data-act="selAll">Marcar todos</button><button class="btn sm ghost" data-act="selCancel">Cancelar</button></div>'
-          : '<div class="selbar"><button class="btn sm" data-act="selStart">☑ Clasificar varios</button></div>';
+          : `<div class="row selbar"><button class="btn sm" data-act="selStart">☑ Clasificar varios</button>${root === 'hormiga' && C.noteSuggestions(S).length ? '<button class="btn sm" data-act="notes">✨ Separar según mis notas</button>' : ''}</div>`;
       }
     } else {
       if (mv.period === 'cycle') list = list.filter(x => x.date >= cy.start && x.date <= cy.end);
@@ -351,6 +351,29 @@
     }).join('');
     return `<div class="movebar card"><div class="small"><b>${n}</b> ${n === 1 ? 'marcado' : 'marcados'}${mine.length || root !== 'hormiga' ? '' : ' · para separarlos, crea detalles en Configurar → Categorías'}</div>
       <div class="row"><select id="mvto" aria-label="Mover a">${opt('', 'Mover a…')}${here}${others}</select><button class="btn primary" data-act="selMove">Mover</button></div></div>`;
+  }
+  // ---------- separar Gasto hormiga según las notas ----------
+  let sug = [];
+  function notesSheet() {
+    sug = C.noteSuggestions(S).map(r => Object.assign(r, { on: true }));
+    sheet('<div id="sugbox"></div>'); drawNotes();
+  }
+  function drawNotes() {
+    const n = C.sum(sug.filter(r => r.on), r => r.count);
+    $('#sugbox').innerHTML = `<h2>Separar según mis notas</h2><p class="muted small" style="margin-top:-4px">Esto encontré en lo que escribiste, en todas las fechas. Desmarca lo que no quieras mover.</p>
+    <div class="card" style="padding:4px 14px">${sug.map((r, i) => `<div class="item" data-act="notePick" data-i="${i}" role="checkbox" aria-checked="${r.on}"><div class="ico">${r.on ? '✅' : '⬜'}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.count} ${r.count === 1 ? 'gasto' : 'gastos'} · ${r.cat ? (r.cat === 'transporte' ? 'pasa a esa categoría' : 'detalle que ya tienes') : 'detalle nuevo'}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('')}</div>
+    <p class="muted small">Si una nota nombra varias cosas, va a una sola: “Tinto y cigarrillo” queda en Cigarrillo.</p>
+    <button class="btn primary block" data-act="notesApply">${n ? `Mover ${n} ${n === 1 ? 'gasto' : 'gastos'}` : 'Marca al menos uno'}</button>`;
+  }
+  function notesApply() {
+    const rows = sug.filter(r => r.on); if (!rows.length) return toast('Marca al menos uno');
+    const { created, before } = C.applySuggestions(S, rows);
+    closeSheet(); save();
+    toast(`${before.length} ${before.length === 1 ? 'gasto separado' : 'gastos separados'} ✓`, { label: 'Deshacer', fn: () => {
+      const now = Date.now();
+      before.forEach(b => { const t = S.tx.find(x => x.id === b.id); if (t) Object.assign(t, { cat: b.cat, group: b.group, updated: now }); });
+      S.categories.filter(c => created.includes(c.id)).forEach(c => { c.deleted = true; c.updated = now; }); save();
+    } });
   }
   const redrawList = () => { const el = $('#mvres'); if (el) el.innerHTML = listResults(); };
   function selMove() {
@@ -392,7 +415,7 @@
     const items = u.items.map(o => `<div class="step ${o.status}${o.after < 0 ? ' short' : ''}"><div class="row">
         <div class="grow" data-act="editRec" data-id="${o.rec.id}"><div class="t">${esc(o.rec.name)}</div><div class="s">${o.status === 'overdue' ? 'vencido · ' : ''}${C.fdate(o.due)} · ${esc(C.accName(S, o.rec.account))}</div></div>
         <div class="amt">${M(o.amount)}</div><button class="btn sm primary" data-act="pay" data-id="${o.rec.id}">Pagar</button></div>
-        <div class="after">${o.after < 0 ? `Faltan <b>${M(-o.after)}</b>` : `Te quedan <b>${M(o.after)}</b>`}${o.covered ? ' · ya apartado ' + M(o.covered) : ''}${o.missing ? ` · <span class="miss">en la cuenta faltan ${M(o.missing)}</span>` : ''}</div></div>`).join('');
+        <div class="after">${o.after < 0 ? `Faltan <b>${M(-o.after)}</b>` : `Te quedan <b>${M(o.after)}</b>`}${o.covered ? ' · ya apartado ' + M(o.covered) : ''}${o.missing ? ` · <span class="miss">en la cuenta faltan ${M(o.missing)}</span>` : ''}</div>${o.pocket ? `<div class="after">Ya tienes esa plata en el bolsillo <b>${esc(C.accName(S, o.pocket))}</b> y se está descontando dos veces. <button class="btn sm" data-act="usePocket" data-id="${o.rec.id}" data-p="${o.pocket}">Pagar desde ese bolsillo</button></div>` : ''}</div>`).join('');
     const empty = on.length ? '<div class="empty">Sin pagos pendientes este ciclo 🎉</div>'
       : '<div class="empty">Agrega tus pagos fijos y verás cuánto te queda libre después de cada uno.<br><button class="btn sm" data-act="goCfg" data-k="rec" style="margin-top:10px">Agregar en Configurar</button></div>';
     return `<div class="card free ${short1 ? 'neg' : ''}">
@@ -405,7 +428,7 @@
     <h3>Pagos que vienen</h3><div class="card">${items || empty}</div>
     ${later.length ? `<h3>Desde el próximo ciclo</h3><div class="card">${later.map(r => `<div class="item wrap" data-act="editRec" data-id="${r.id}"><span class="dot pending"></span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">día ${r.day} · ${esc(C.accName(S, r.account))}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('')}</div>` : ''}
     ${u.paid.length ? `<details class="card"><summary>Ya pagados (${u.paid.length})</summary>${u.paid.map(o => `<div class="item wrap" data-act="openTx" data-id="${o.paidTx.id}"><span class="dot paid"></span><div class="grow"><div class="t">${esc(o.rec.name)}</div><div class="s">${C.fdate(o.paidTx.date)}</div></div><div class="amt">${M(o.amount)}</div></div>`).join('')}</details>` : ''}
-    ${pr.income > 0 ? `<button class="card rowcard" data-act="settings"><span class="e">🐖</span><span class="grow"><b>Si sigues a este ritmo ${pr.projectedSavings < 0 ? 'gastarías' : 'ahorrarías'} <span style="color:${pr.projectedSavings < pr.goal ? 'var(--dg)' : 'var(--ok)'}">${M(Math.abs(pr.projectedSavings))}</span> ${pr.projectedSavings < 0 ? 'más que tu ingreso' : 'de tu ingreso'}</b><span class="muted small">${pr.goal ? 'Tu meta: ' + M(pr.goal) : 'Toca para definir tu meta de ahorro'}</span></span><span class="chev">›</span></button>` : ''}
+    ${pr.income > 0 ? `<button class="card rowcard" data-act="settings"><span class="e">🐖</span><span class="grow"><b>Si sigues a este ritmo ${pr.projectedSavings < 0 ? 'gastarías' : 'ahorrarías'} <span style="color:${pr.projectedSavings < pr.goal ? 'var(--dg)' : 'var(--ok)'}">${M(Math.abs(pr.projectedSavings))}</span> ${pr.projectedSavings < 0 ? 'más que tu ingreso' : 'de tu ingreso'}</b><span class="muted small">${pr.big.count ? `Gastando ${M(Math.round(pr.daily))} al día. ${pr.big.count === 1 ? 'Un gasto grande' : pr.big.count + ' gastos grandes'} (${M(pr.big.amount)}) no se ${pr.big.count === 1 ? 'cuenta' : 'cuentan'} como ritmo diario.<br>` : ''}${pr.goal ? 'Tu meta: ' + M(pr.goal) : 'Toca para definir tu meta de ahorro'}</span></span><span class="chev">›</span></button>` : ''}
     ${on.length ? '<button class="btn block" data-act="reminders">📅 Recordatorios en el Calendario</button>' : ''}
     ${rec.length ? link('goCfg', 'Agregar o cambiar pagos fijos', 'data-k="rec"') : ''}`;
   }
@@ -620,6 +643,7 @@
     }
     if (d._blob) { const rid = d.receipt || 'rc_' + C.uid(); await Store.putReceipt(rid, d._blob); t.receipt = rid; }
     const i = S.tx.findIndex(x => x.id === t.id); if (i >= 0) S.tx[i] = t; else S.tx.push(t);
+    if (d._cu) cuDone(d._cu);
     closeSheet(); save();
     const bal = C.totals(S).byAccount;
     const th = S.settings.receiptThreshold || 0;
@@ -970,6 +994,15 @@
     out.innerHTML = diff === 0 ? '<div style="color:var(--ok);font-weight:650">✓ Cuadrado</div><button class="btn sm primary" data-act="cuDo" data-id="' + id + '" style="margin-top:8px">Confirmar cuadre</button>'
       : `<div style="color:${diff < 0 ? 'var(--dg)' : 'var(--wn)'};font-weight:650">${diff < 0 ? 'Faltan por registrar ' + M(-diff) + ' en gastos' : 'Sobran ' + M(diff) + ': ¿ingreso sin registrar o gasto de más?'}</div><div class="row" style="margin-top:8px;flex-wrap:wrap">${diff < 0 ? `<button class="btn sm primary" data-act="cuExp" data-id="${id}" data-d="${-diff}">Registrar gasto faltante</button>` : ''}<button class="btn sm" data-act="cuDo" data-id="${id}">Ajustar saldo</button></div>`;
   }
+  // Registrar el gasto que faltaba también es cuadrar. Se anota al guardarlo y solo si el saldo quedó igual al real.
+  function cuExp(id, missing) {
+    const real = parseM($(`[data-cu="${id}"]`).value), computed = C.balances(S)[id];
+    closeSheet();
+    openTx(null, { type: 'expense', amount: missing, account: id, group: 'life', cat: 'otros', note: 'Gasto sin registrar (cuadre)', _cu: { account: id, computed, real } });
+  }
+  function cuDone(cu) {
+    if (C.balances(S)[cu.account] === cu.real) S.cuadres.push({ id: C.uid(), date: today(), account: cu.account, computed: cu.computed, real: cu.real, diff: C.round2(cu.real - cu.computed), updated: Date.now() });
+  }
   function cuDo(id) {
     const real = parseM($(`[data-cu="${id}"]`).value), comp = C.balances(S)[id], diff = C.round2(real - comp);
     S.cuadres.push({ id: C.uid(), date: today(), account: id, computed: comp, real, diff, updated: Date.now() });
@@ -1159,6 +1192,11 @@
     selStart: () => { mv.cat.sel = new Set(); redrawList(); }, selCancel: () => { mv.cat.sel = null; mv.cat.to = ''; redrawList(); },
     selAll: () => { const v = mv.cat, every = v.shown.every(id => v.sel.has(id)); v.shown.forEach(id => every ? v.sel.delete(id) : v.sel.add(id)); redrawList(); },
     selTx: d => { const s = mv.cat.sel; if (!s.delete(d.id)) s.add(d.id); redrawList(); }, selMove,
+    notes: notesSheet, notesApply, notePick: d => { sug[d.i].on = !sug[d.i].on; drawNotes(); },
+    usePocket: d => {
+      const r = S.recurring.find(x => x.id === d.id), was = r.account, set = id => { r.account = id; r.updated = Date.now(); save(); };
+      set(d.p); toast(`${r.name} se paga desde ${C.accName(S, d.p)} ✓`, { label: 'Deshacer', fn: () => set(was) });
+    },
     catClear: () => { mv.cat = null; render(); }, histNow: () => { histSel = null; render(); window.scrollTo(0, 0); },
     closeSheet,
     toastAct: () => { $('#toast').classList.remove('show'); toastFn && toastFn(); },
@@ -1188,7 +1226,7 @@
     editDebt: d => editDebt(d.id),
     formSave: () => { const r = G.onSave(readForm()); if (r === false) return; if (r && r.then) return; const after = G.after; closeSheet(); save(); if (after) after(); },
     formDelete: () => { const after = G.after, f = G.onDelete, why = G.deleteBlock && G.deleteBlock(); if (why) return toast(why); if (!confirm('¿Eliminar? Esto no se puede deshacer.')) return; f(); closeSheet(); save(); if (after) after(); },
-    cuadre: openCuadre, cuDo: d => cuDo(d.id), cuExp: d => { closeSheet(); openTx(null, { type: 'expense', amount: Number(d.d), account: d.id, group: 'life', cat: 'otros', note: 'Gasto sin registrar (cuadre)' }); },
+    cuadre: openCuadre, cuDo: d => cuDo(d.id), cuExp: d => cuExp(d.id, Number(d.d)),
     exportar: exportSheet, copySum: () => copyText(C.exportSummary(S, today())),
     shareSum: async () => { const t = C.exportSummary(S, today()); try { if (navigator.share) return await navigator.share({ title: 'Resumen Mi Caja', text: t }); } catch (e) { if (e.name === 'AbortError') return; } copyText(t); },
     shareJson: shareBackup, fullBackup, sendFull,
