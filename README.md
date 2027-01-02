@@ -37,7 +37,7 @@ Un solo objeto con listas de registros: `accounts` (cuentas y bolsillos), `categ
 - Cada registro tiene `id` y `updated`. Al sincronizar o importar gana el más reciente, registro por registro (`mergeStates`).
 - Nada se borra de verdad: se marca con `deleted`, para que el borrado también se sincronice.
 - Los saldos no se guardan: se calculan desde el saldo inicial y los movimientos.
-- Un pago fijo cubre un mes, no un ciclo: el movimiento lleva `recId` y `month` ("2026-12"). Los pagos viejos no traen `month` y se deduce de la fecha (`guessMonth`). En el pago fijo, `skip` son los meses que no hay que pedir y `since`, desde cuándo existe.
+- Un pago fijo cubre un mes, no un ciclo: el movimiento lleva `recId` y `month` ("2026-12"). Los pagos viejos no traen `month` y se deduce de la fecha (`guessMonth`). En el pago fijo, `skip` son los meses que no hay que pedir y `since`, desde cuándo existe. Si no es mensual, `every` dice cada cuántos meses y `from`, el mes del que se cuenta.
 - Una categoría con `parent` es un detalle de otra. Un bolsillo con `goal` es una alcancía.
 
 ### Reglas del proyecto

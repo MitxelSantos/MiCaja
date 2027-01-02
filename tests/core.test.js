@@ -637,6 +637,67 @@ t('a este ritmo: hasta qué día alcanza lo libre, sin contar lo apartado', () =
   leave(-1); assert.strictEqual(Core.runway(s, T), null); // ya no hay nada libre: lo dicen otros avisos
   leave(5.5); assert.ok(Core.exportAll(s, T).includes('alcanza hasta el 2026-12-14'));
 });
+// Un seguro anual que vence el 10 de junio de 2027 y una matrícula cada 6 meses desde el 20 de marzo.
+function anuales() {
+  const s = atrasados(); s.recurring = [
+    { id: 'seg', name: 'Seguro anual', amount: 400000, every: 12, from: '2027-06', day: 10, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: '2026-12-20', updated: 0 },
+    { id: 'mat', name: 'Matrícula', amount: 90000, every: 6, from: '2027-03', day: 20, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: '2026-12-20', updated: 0 }];
+  return s;
+}
+t('pago anual: solo se pide en su mes y al pagarlo pasa al año siguiente', () => {
+  const s = anuales(), [seg, mat] = s.recurring, next = (r, d) => Core.nextDue(s, r, d).due;
+  assert.deepStrictEqual(Core.obligations(s, '2027-01-02'), []);
+  assert.deepStrictEqual([next(seg, '2027-01-02'), next(mat, '2027-01-02')], ['2027-06-10', '2027-03-20']);
+  assert.deepStrictEqual(Core.obligations(s, '2027-06-05').map(o => [o.rec.id, o.due]), [['seg', '2027-06-10']]);
+  s.tx.push(paga('seg', '2027-04-20')); // con 51 días de anticipación, sin decir de qué mes es
+  assert.strictEqual(next(seg, '2027-04-21'), '2028-06-10');
+  assert.ok(!Core.obligations(s, '2027-06-05').some(o => o.status !== 'paid'));
+  Core.skipMonth(mat, '2027-03'); assert.strictEqual(next(mat, '2027-01-02'), '2027-09-20');
+  assert.deepStrictEqual([Core.everyLabel(seg), Core.everyLabel(mat), Core.everyLabel({})], ['cada año', 'cada 6 meses', 'cada mes']);
+});
+t('pago anual vencido: se sigue pidiendo y se puede elegir de qué vencimiento es', () => {
+  const s = anuales(), seg = s.recurring[0];
+  s.tx.push(tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1, date: '2027-06-15' }));
+  assert.deepStrictEqual(Core.obligations(s, '2027-06-20').filter(o => o.rec.id === 'seg').map(o => o.status), ['overdue']);
+  const c = Core.monthChoices(s, seg, { date: '2027-06-20' });
+  assert.deepStrictEqual([c.sel, c.options.map(o => o.month)], ['2027-06', ['2027-06', '2028-06']]);
+  const p = paga('seg', '2027-06-20', { month: '2027-06' }); s.tx.push(p);
+  assert.strictEqual(Core.monthChoices(s, seg, p).sel, '2027-06');
+  assert.strictEqual(Core.monthChoices(s, seg, { date: '2027-06-21' }).sel, '2028-06');
+});
+t('pagos no mensuales: cuánto guardar al mes, y su alcancía se renueva sola', () => {
+  const s = anuales(), T = '2027-01-02', seg = s.recurring[0], row = d => Core.spaced(s, d).find(x => x.rec.id === 'seg');
+  assert.deepStrictEqual(Core.spaced(s, T).map(x => x.rec.id), ['mat', 'seg']);
+  assert.deepStrictEqual([row(T).daysTo, row(T).months, row(T).perMonth, row(T).pocket], [159, 5, 80000, null]);
+  const acc = Core.pocketForRec(s, seg);
+  assert.deepStrictEqual([seg.account, acc.parent, acc.locked], [acc.id, 'bank', true]);
+  s.tx.push(Core.saveTx(s, acc, 300000, T));
+  assert.deepStrictEqual([row(T).saved, row(T).left, row(T).perMonth], [300000, 100000, 20000]);
+  const g = Core.goalInfo(s, acc, T); assert.deepStrictEqual([g.goal, g.left, g.by], [400000, 100000, '2027-06-10']);
+  s.tx.push(Core.saveTx(s, acc, 100000, T)); assert.strictEqual(Core.goalInfo(s, acc, T).done, true);
+  const free = Core.upcoming(s, '2027-06-05'); assert.deepStrictEqual([free.pending, free.reserved], [400000, 400000]); // ya apartado: no quita de lo libre
+  s.tx.push(paga('seg', '2027-06-08', { month: '2027-06', amount: 400000, account: acc.id }));
+  const n = Core.goalInfo(s, acc, '2027-06-09'); assert.deepStrictEqual([n.balance, n.left, n.by], [0, 400000, '2028-06-10']);
+});
+t('pagos no mensuales: aviso 30 días antes, calendario y exportación', () => {
+  const s = anuales(), far = d => Core.alerts(s, d).filter(a => a.key.startsWith('far:'));
+  s.tx.push(tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1, date: '2027-04-17' }));
+  assert.strictEqual(far('2027-05-10').length, 0);
+  assert.ok(far('2027-05-12')[0].msg.includes('Seguro anual vence el jue 10 jun: te faltan $400.000'));
+  s.tx.push(tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1, date: '2027-05-17' })); // ya cae en el ciclo: sale en lo que viene, no dos veces
+  assert.deepStrictEqual([far('2027-05-20').length, Core.obligations(s, '2027-05-20').some(o => o.rec.id === 'seg')], [0, true]);
+});
+t('pagos no mensuales: calendario, CSV, archivo para Claude y datos dañados', () => {
+  const s = anuales(), ics = Core.exportICS(s, '2027-01-02');
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20270610') && ics.includes('RRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=10\r\n') && ics.includes('INTERVAL=6;BYMONTHDAY=20'));
+  assert.strictEqual(ics.split('TRIGGER:-P15D').length - 1, 2);
+  assert.ok(Core.exportFixedCSV(s).includes('"12","2027-06-10"'));
+  assert.ok(Core.exportAll(s, '2027-01-02').includes('| Seguro anual | cada año | 2027-06-10 | $400.000 | $0 | $400.000 | $80.000 |'));
+  const bad = Core.sanitize({ recurring: [{ id: 'x', every: '12', from: '<b>', day: 3 }] }).recurring[0];
+  assert.deepStrictEqual(bad, { id: 'x', every: 12, day: 3 });
+  s.recurring = [Object.assign(bad, { active: true, account: 'bank', amount: 5, name: 'x' })];
+  assert.deepStrictEqual([Core.obligations(s, '2027-01-02'), Core.spaced(s, '2027-01-02')], [[], []]); // sin mes válido no se cobra cada mes
+});
 t('comprobantes de un respaldo: solo imágenes en base64 con identificador propio', () => {
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:image/jpeg;base64,QUJD'), 'QUJD');
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:application/octet-stream;base64,QUI='), 'QUI=');

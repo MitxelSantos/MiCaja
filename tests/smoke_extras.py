@@ -1263,6 +1263,60 @@ def test_pagos_atrasados_por_mes(p, browsers, url):
     ctx.close()
 
 
+def test_pagos_anuales(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    due = page.evaluate("Core.addDays(Core.todayStr(), 125)")
+    label = page.evaluate("d => Core.monthName(d.slice(0, 7), true)", due)
+    create(page, "rec")
+    page.fill("#gform [name=name]", "Seguro moto")
+    page.fill("#gform [name=amount]", "400000")
+    expect(page.locator("#gform [name=nextDate]")).to_be_hidden()
+    page.select_option("#gform [name=every]", "12")
+    expect(page.locator("#gform [name=day]")).to_be_hidden()
+    page.click("[data-act=formSave]")  # sin fecha no se guarda
+    expect(page.locator("#toast")).to_contain_text("fecha del próximo vencimiento")
+    page.fill("#gform [name=nextDate]", due)
+    page.click("[data-act=formSave]")
+    expect(page.locator("#sheet")).to_contain_text("cada año")
+    close_sheet(page)
+
+    page.tap("#tabbar [data-t=plan]")
+    card = page.locator(".card.far")
+    expect(card).to_contain_text("Seguro moto")
+    expect(card).to_contain_text("guarda $100.000 al mes")
+    expect(page.locator(".card.free")).to_contain_text("Pagos fijos pendientes−$0")
+    card.locator("[data-act=recPocket]").tap()
+    expect(card).to_contain_text("Llevas $0")
+    card.locator("[data-act=savePocket]").tap()
+    expect(page.locator("#sheet")).to_contain_text("$400.000")
+    close_sheet(page)
+    assert "Tus alcancías" not in page.locator("#app").inner_text(), "no se repite la alcancía"
+
+    # editar sin tocar la fecha la conserva
+    card.locator("[data-act=editRec]").tap()
+    expect(page.locator("#gform [name=nextDate]")).to_have_value(due)
+    page.fill("#gform [name=amount]", "420000")
+    page.click("[data-act=formSave]")
+    expect(card).to_contain_text("$420.000")
+
+    # pagarlo por adelantado desde el banco: queda el del año siguiente
+    card.locator("[data-act=pay]").tap()
+    expect(page.locator("[data-act=pickMonth].on")).to_have_text(label)
+    page.locator("[data-act=pickAcc][data-v=bank]").tap()
+    page.locator("[data-act=txSave]").tap()
+    if page.locator("[data-act=txForce]").count():
+        page.locator("[data-act=txForce]").tap()
+    expect(card).to_contain_text("de " + str(int(due[:4]) + 1))
+    rec = state(page)["recurring"][0]
+    assert (rec["every"], rec["from"], rec["day"]) == (12, due[:7], int(due[8:]))
+    assert not errors, errors
+    ctx.close()
+
+
 def test_aviso_de_hasta_cuando_alcanza(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -1559,6 +1613,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_pagos_atrasados_por_mes, test_aviso_de_hasta_cuando_alcanza, test_drive_sube_lo_registrado_mientras_sincroniza, test_alcancias, test_registro_de_errores_cabe_en_la_pantalla, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_pagos_anuales, test_pagos_atrasados_por_mes, test_aviso_de_hasta_cuando_alcanza, test_drive_sube_lo_registrado_mientras_sincroniza, test_alcancias, test_registro_de_errores_cabe_en_la_pantalla, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

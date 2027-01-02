@@ -101,6 +101,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Guardar en un bolsillo:** toca **Guardar** (en Plan o en Configurar → Bolsillos) y un monto. Cada botón dice antes cuánto te quedaría por día. Se puede deshacer, y no deja guardar más de lo que hay en la cuenta.
 - **Deudas:** **Configurar → Deudas → ＋ Agregar**. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** **Configurar → Pagos fijos → ＋ Agregar**.
+- **Pagos que no son de cada mes** (SOAT, tecnomecánica, matrículas, impuestos): al agregarlo, en **¿Cada cuánto?** elige cada 2, 3 o 6 meses, o cada año, y pon la fecha del próximo vencimiento. En **Plan → No son de cada mes** ves cuánto guardar al mes. **Crear su alcancía** abre un bolsillo para ese pago, con su monto y su fecha; al pagarlo, empieza de nuevo para el siguiente. Te avisa en **Hoy** 30 días antes. Si cambia el precio o la fecha, edita el pago.
 - **¿De qué mes es?** Cada pago fijo cubre un mes. Al tocar **Pagar**, la app propone el que falta y puedes cambiarlo. Para corregir uno ya registrado, ábrelo, elige el mes y guarda.
 - **Pago vencido:** se sigue pidiendo, y restando de lo libre, hasta 60 días después de vencer, aunque empiece otro ciclo. Si ya lo habías pagado por fuera o ese mes no aplica, toca **Pagar** y luego **El de … ya estaba pago o no aplica**. Para volver a pedirlo, edita el pago fijo y marca **Volver a pedir los meses que quité**.
 - **Fijo que ya habías pagado** antes de anotar tus saldos: toca **Pagar** y marca **Ya está descontado de mi saldo**.
@@ -147,7 +148,6 @@ Se crea la carpeta **Mi Caja** en tu Drive con `finanzas.json`, `Resumen_para_Cl
 ## Lo que todavía no hace
 
 - **Deudas:** el saldo baja con tus pagos, pero no suma intereses solo. Actualízalo con tu extracto cada mes.
-- **Gastos que no son mensuales** (SOAT, matrículas, impuestos): no hay pagos anuales. Por ahora usa una alcancía con meta y fecha.
 - **Bancos:** no se conecta con ellos; registras o importas el extracto.
 - **Avisos:** no puede notificarte con la app cerrada. Para eso están los recordatorios en el Calendario.
 - **Drive:** sube sola solo mientras el permiso de Google esté vigente (cerca de 1 hora); después necesita un toque.

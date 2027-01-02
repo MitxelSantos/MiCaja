@@ -445,7 +445,8 @@
   function viewNext() {
     const t = today(), u = C.upcoming(S, t), pr = C.projection(S, t), short1 = u.free < 0;
     const rec = C.act(S.recurring), on = rec.filter(r => r.active !== false && !C.settled(S, r));
-    const later = on.filter(r => !u.items.some(o => o.rec.id === r.id) && !u.paid.some(o => o.rec.id === r.id));
+    const later = on.filter(r => !(r.every > 1) && !u.items.some(o => o.rec.id === r.id) && !u.paid.some(o => o.rec.id === r.id));
+    const far = C.spaced(S, t).filter(x => !u.items.some(o => o.rec.id === x.rec.id && o.month === x.month));
     // una sola recomendación, la más urgente
     const first = short1 ? u.items.find(i => i.after < 0) : u.items.find(i => i.missing > 0);
     const advice = !first ? '' : short1
@@ -467,8 +468,9 @@
     ${advice ? `<div class="alert ${short1 ? 'danger' : 'warn'}"><span>${short1 ? '🚨' : '💡'}</span><span>${advice}</span></div>` : ''}
     <h3>Pagos que vienen</h3><div class="card">${items || empty}</div>
     ${later.length ? `<h3>Desde el próximo ciclo</h3><div class="card">${later.map(r => `<div class="item wrap" data-act="editRec" data-id="${r.id}"><span class="dot pending"></span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">día ${r.day} · ${esc(C.accName(S, r.account))}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('')}</div>` : ''}
-    ${u.paid.length ? `<details class="card"><summary>Ya pagados (${u.paid.length})</summary>${u.paid.map(o => `<div class="item wrap" data-act="openTx" data-id="${o.paidTx.id}"><span class="dot paid"></span><div class="grow"><div class="t">${esc(o.rec.name)}</div><div class="s">${C.fdate(o.paidTx.date)} · el de ${C.monthName(o.month)}</div></div><div class="amt">${M(o.amount)}</div></div>`).join('')}</details>` : ''}
-    ${goalCards()}
+    ${farCards(far)}
+    ${u.paid.length ? `<details class="card"><summary>Ya pagados (${u.paid.length})</summary>${u.paid.map(o => `<div class="item wrap" data-act="openTx" data-id="${o.paidTx.id}"><span class="dot paid"></span><div class="grow"><div class="t">${esc(o.rec.name)}</div><div class="s">${C.fdate(o.paidTx.date)} · el de ${C.monthName(o.month, o.rec.every > 1)}</div></div><div class="amt">${M(o.amount)}</div></div>`).join('')}</details>` : ''}
+    ${goalCards(far.map(x => x.pocket))}
     ${pr.income > 0 ? paceCard(pr) : ''}
     ${on.length ? '<button class="btn block" data-act="reminders">📅 Recordatorios en el Calendario</button>' : ''}
     ${rec.length ? link('goCfg', 'Agregar o cambiar pagos fijos', 'data-k="rec"') : ''}`;
@@ -568,8 +570,9 @@
   }
   // Listas de lo configurable; cada una con su botón de agregar
   function recSheet() {
-    const list = C.act(S.recurring).slice().sort((a, b) => (a.active === false) - (b.active === false) || a.day - b.day);
-    sheet(`<h2>Pagos fijos</h2><p class="muted small" style="margin-top:-4px">Lo que pagas cada mes. Toca uno para cambiarlo o pausarlo.</p><div class="card" style="padding:4px 14px">${list.length ? list.map(r => `<div class="item" data-act="recEdit" data-id="${r.id}"><div class="ico">📅</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">día ${r.day} · ${esc(C.accName(S, r.account))}${r.active === false ? ' · pausado' : ''}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('') : '<div class="empty">Aún no tienes pagos fijos.</div>'}</div><button class="btn primary block" data-act="cfgAdd" data-k="rec">＋ Nuevo pago fijo</button>`);
+    const list = C.act(S.recurring).slice().sort((a, b) => (a.active === false) - (b.active === false) || (a.every || 1) - (b.every || 1) || a.day - b.day);
+    const whenDue = r => { if (!(r.every > 1)) return 'día ' + r.day; const n = C.nextDue(S, r, today()); return C.everyLabel(r) + (n ? ' · ' + goalDay(n.due) : ''); };
+    sheet(`<h2>Pagos fijos</h2><p class="muted small" style="margin-top:-4px">Lo que pagas cada mes o cada cierto tiempo (SOAT, matrículas, impuestos). Toca uno para cambiarlo o pausarlo.</p><div class="card" style="padding:4px 14px">${list.length ? list.map(r => `<div class="item" data-act="recEdit" data-id="${r.id}"><div class="ico">📅</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${whenDue(r)} · ${esc(C.accName(S, r.account))}${r.active === false ? ' · pausado' : ''}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('') : '<div class="empty">Aún no tienes pagos fijos.</div>'}</div><button class="btn primary block" data-act="cfgAdd" data-k="rec">＋ Nuevo pago fijo</button>`);
   }
   function debtSheet() {
     const list = C.act(S.debts).map(d => C.debtInfo(S, d));
@@ -635,15 +638,15 @@
   // De qué mes es el pago. Importa cuando se paga tarde o por adelantado.
   function monthField(d) {
     const r = d.recId && recOf(d); if (!r) return '';
-    const { sel, options } = C.monthChoices(S, r, d), twice = options.some(o => o.month === sel && o.paid), name = C.monthName(sel);
-    return field('¿De qué mes es?', pills('pickMonth', options.map(o => [o.month, C.monthName(o.month) + (o.paid ? ' ✓' : '')]), sel))
+    const { sel, options } = C.monthChoices(S, r, d), twice = options.some(o => o.month === sel && o.paid), year = r.every > 1, name = C.monthName(sel, year);
+    return field('¿De qué mes es?', pills('pickMonth', options.map(o => [o.month, C.monthName(o.month, year) + (o.paid ? ' ✓' : '')]), sel))
       + (twice ? `<div class="fld"><div class="hint">El de ${name} ya tiene un pago registrado.</div></div>`
         : d.id ? '' : `<div class="fld"><button type="button" class="btn sm" data-act="skipMonth" data-m="${sel}">El de ${name} ya estaba pago o no aplica</button></div>`);
   }
   function skipMonth(m) {
     const r = recOf(D); if (!r) return;
     C.skipMonth(r, m); closeSheet(); save();
-    toast(`${r.name}: ya no pido el de ${C.monthName(m)}`, { label: 'Deshacer', fn: () => { const now = S.recurring.find(x => x.id === r.id); if (now) { C.skipMonth(now, m, false); save(); } } });
+    toast(`${r.name}: ya no pido el de ${C.monthName(m, r.every > 1)}`, { label: 'Deshacer', fn: () => { const now = S.recurring.find(x => x.id === r.id); if (now) { C.skipMonth(now, m, false); save(); } } });
   }
   function drawTx() {
     const d = D, ed = !!d.id, has = d.receipt || d._blob;
@@ -761,18 +764,22 @@
   }
   function showIfs() {
     const cur = readForm();
-    $$('#gform [data-showif]').forEach(el => { const c = JSON.parse(el.dataset.showif); el.classList.toggle('hide', !Object.keys(c).every(k => cur[k] === c[k])); });
+    $$('#gform [data-showif]').forEach(el => { const c = JSON.parse(el.dataset.showif); el.classList.toggle('hide', !Object.keys(c).every(k => [].concat(c[k]).includes(cur[k]))); });
   }
 
   // ---------- formularios concretos ----------
   function editRec(id, after) {
     const r = id ? S.recurring.find(x => x.id === id) : null;
     const v = r ? Object.assign({}, r, { kind: r.debtId ? 'debt' : 'expense', catKey: catKey(r.cat) }) : { kind: 'expense', day: 15, account: defAcc(), active: true, catKey: 'surv|' + ((catsOf('surv')[0] || {}).id) };
+    const next = r ? C.nextDue(S, r, today()) : null;
+    v.every = String(v.every || 1); v.nextDate = next ? next.due : '';
     form({
       title: r ? 'Editar fijo' : 'Nuevo gasto fijo', values: v, after,
       fields: [
-        { k: 'name', label: 'Nombre', ph: 'Ej. Plan de celular' }, { k: 'amount', label: 'Monto mensual', type: 'money' },
-        { k: 'day', label: 'Día del mes en que vence', type: 'number', ph: '1–31' },
+        { k: 'name', label: 'Nombre', ph: 'Ej. Plan de celular' }, { k: 'amount', label: 'Monto', type: 'money' },
+        { k: 'every', label: '¿Cada cuánto?', type: 'select', options: ['1', '2', '3', '6', '12'].map(n => ({ v: n, l: C.everyLabel({ every: Number(n) }).replace('c', 'C') })) },
+        { k: 'day', label: 'Día del mes en que vence', type: 'number', ph: '1–31', showIf: { every: '1' } },
+        { k: 'nextDate', label: '¿Cuándo vence el próximo?', type: 'date', showIf: { every: ['2', '3', '6', '12'] }, hint: 'Cuando lo pagues, la app calcula sola el siguiente.' },
         { k: 'account', label: 'Se paga desde', type: 'select', options: accs().map(a => ({ v: a.id, l: (a.icon || '') + ' ' + a.name })) },
         { k: 'kind', label: 'Tipo', type: 'select', options: [{ v: 'expense', l: 'Gasto' }, { v: 'debt', l: 'Pago de deuda' }] },
         { k: 'catKey', label: 'Categoría', type: 'select', options: allCatOpts(), showIf: { kind: 'expense' } },
@@ -780,9 +787,17 @@
         { k: 'active', label: 'Activo', type: 'check', hint: 'Desactívalo para pausarlo sin perder el historial.' }
       ].concat(r && (r.skip || []).length ? { k: 'unskip', label: 'Volver a pedir los meses que quité', type: 'check', hint: r.skip.map(m => C.monthName(m, true)).join(', ') } : []),
       onSave(o) {
-        if (!o.name || !(o.amount > 0) || !(o.day >= 1 && o.day <= 31)) return fail('Completa nombre, monto y día (1–31)');
+        const every = Number(o.every) || 1;
+        if (every > 1) {
+          if (!o.name || !(o.amount > 0) || !o.nextDate) return fail('Completa nombre, monto y fecha del próximo vencimiento');
+          if (o.nextDate < C.addDays(today(), -60)) return fail('Esa fecha ya pasó: pon la del próximo vencimiento');
+        } else if (!o.name || !(o.amount > 0) || !(o.day >= 1 && o.day <= 31)) return fail('Completa nombre, monto y día (1–31)');
         if (o.kind === 'debt' && !o.debtId) return fail('Primero agrega la deuda en Configurar → Deudas');
         const n = { id: r ? r.id : C.uid(), name: o.name, amount: o.amount, day: Math.round(o.day), account: o.account, active: o.active, updated: Date.now(), note: r ? r.note : '' };
+        if (every > 1) { // si no cambió la fecha, se conservan los vencimientos ya pagados
+          const same = next && r.every === every && o.nextDate === next.due;
+          n.every = every; n.from = same ? r.from : o.nextDate.slice(0, 7); n.day = same ? r.day : Number(o.nextDate.slice(8));
+        }
         if (o.kind === 'debt') n.debtId = o.debtId; else { const [g, c] = o.catKey.split('|'); n.group = g; n.cat = c; }
         if (r && r.skip && !o.unskip) n.skip = r.skip;
         const since = r && o.active && r.active === false ? today() : r && r.since; if (since) n.since = since; // al reactivarlo no se cobran los meses en pausa
@@ -885,9 +900,8 @@
     const b = C.balances(S), pockets = accs().filter(a => a.kind === 'pocket'), main = accs().filter(a => a.kind !== 'pocket');
     const row = a => {
       const sub = a.kind === 'pocket' ? 'En ' + C.accName(S, a.parent || 'bank') + (a.locked ? ' · apartado' : '') : (a.kind === 'cash' ? 'Efectivo' : 'Cuenta') + (a.locked ? ' · apartada' : '');
-      const pct = a.goal > 0 ? Math.max(0, Math.floor(b[a.id] / a.goal * 100)) : null;
-      const g = C.goalInfo(S, a, today(), b);
-      const goal = pct == null ? '' : `<div class="bar" style="margin:5px 0 2px"><i style="width:${Math.min(100, pct)}%"></i></div><div class="s">${pct}% de la meta ${M(a.goal)}</div>${g.done || !g.by ? '' : `<div class="s plan">${goalPlan(g)}</div>`}`;
+      const g = C.goalInfo(S, a, today(), b), pct = g && Math.max(0, Math.floor(b[a.id] / g.goal * 100));
+      const goal = pct == null ? '' : `<div class="bar" style="margin:5px 0 2px"><i style="width:${Math.min(100, pct)}%"></i></div><div class="s">${pct}% de la meta ${M(g.goal)}</div>${g.done || !g.by ? '' : `<div class="s plan">${goalPlan(g)}</div>`}`;
       return `<div class="item" data-act="editAcc" data-id="${a.id}"><div class="ico">${esc(a.icon || '👝')}</div><div class="grow"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div>${goal}</div><div class="amt">${M(b[a.id])}${a.kind === 'pocket' ? `<br><button class="btn sm save" data-act="savePocket" data-id="${a.id}">Guardar</button>` : ''}</div></div>`;
     };
     sheet(`<h2>Cuentas y bolsillos</h2><p class="muted small" style="margin-top:-4px">Crea aquí cada bolsillo que abras en tu banco o en Nequi. Lo apartado cuenta en el total, pero no como disponible. Con una meta se vuelve una alcancía y la ves en Plan.</p>
@@ -934,12 +948,24 @@
   const goalMsg = g => `🎉 ¡Llegaste a la meta de ${g.acc.name}!`;
   function goalPlan(g) {
     if (g.done) return '🎉 ¡Meta cumplida!';
-    if (g.late) return `Faltan ${M(g.left)}. Ya pasó la fecha: toca para poner otra`;
+    if (g.late) return `Faltan ${M(g.left)}. Ya pasó la fecha: ${g.pays ? 'págalo o cámbiala en el pago fijo' : 'toca para poner otra'}`;
     if (!g.by) return `Te faltan <b>${M(g.left)}</b>`;
     return `Te faltan <b>${M(g.left)}</b> para el ${goalDay(g.by)}${g.weeks > 1 ? `: guarda <b>${M(g.perWeek)}</b> por semana` : ''}`;
   }
-  function goalCards() {
-    const gs = C.goals(S, today()); if (!gs.length) return '';
+  // Pagos que no son de cada mes: cuándo vencen, cuánto hay apartado y cuánto guardar.
+  function farCards(list) {
+    if (!list.length) return '';
+    return `<h3>No son de cada mes</h3>${list.map(x => { const p = Math.floor(x.saved / x.amount * 100); return `<div class="card goal far"><div class="row sp" data-act="editRec" data-id="${x.rec.id}"><span class="ico">🗓️</span><div class="grow"><div class="t">${esc(x.rec.name)}</div><div class="muted small">${x.daysTo < 0 ? 'vencido · ' : ''}${goalDay(x.due)} · ${C.everyLabel(x.rec)}</div></div><b>${M(x.amount)}</b></div>
+      ${x.pocket ? `<div class="bar"><i style="width:${p}%"></i></div>` : ''}
+      <div class="small muted" style="margin-top:8px">${!x.left ? 'Ya tienes la plata apartada ✓' : `${x.pocket ? `Llevas <b>${M(x.saved)}</b>. ` : ''}${x.months > 1 ? `Para llegar, guarda <b>${M(x.perMonth)}</b> al mes` : `Te faltan <b>${M(x.left)}</b>`}`}</div>
+      <div class="row" style="margin-top:10px">${!x.left ? '' : x.pocket ? `<button class="btn sm primary" data-act="savePocket" data-id="${x.pocket}">Guardar</button>` : `<button class="btn sm primary" data-act="recPocket" data-id="${x.rec.id}">Crear su alcancía</button>`}<button class="btn sm" data-act="pay" data-id="${x.rec.id}" data-m="${x.month}">Pagar</button></div></div>`; }).join('')}`;
+  }
+  function recPocket(id) {
+    const r = S.recurring.find(x => x.id === id); if (!r) return;
+    C.pocketForRec(S, r); save(); toast(`Alcancía “${r.name}” creada ✓ Toca Guardar cuando tengas con qué`);
+  }
+  function goalCards(shown) {
+    const gs = C.goals(S, today()).filter(g => !shown.includes(g.acc.id)); if (!gs.length) return '';
     return `<h3>Tus alcancías</h3>${gs.map(g => `<div class="card goal"><div class="row sp" data-act="editAcc" data-id="${g.acc.id}"><span class="ico">${esc(g.acc.icon || '👝')}</span><div class="grow"><div class="t">${esc(g.acc.name)}</div><div class="muted small">${M(g.balance)} de ${M(g.goal)}</div></div><b>${Math.floor(g.pct * 100)}%</b></div>
       <div class="bar"><i style="width:${Math.floor(g.pct * 100)}%"></i></div>
       <div class="row sp"><div class="grow small muted" data-act="editAcc" data-id="${g.acc.id}">${goalPlan(g)}</div>${g.done ? '' : `<button class="btn sm primary" data-act="savePocket" data-id="${g.acc.id}">Guardar</button>`}</div></div>`).join('')}`;
@@ -1343,6 +1369,7 @@
     favManage, editFav: d => editFav(d.id), cats, editCat: d => editCat(d.id), newSub, accounts: accountsSheet, editAcc: d => editAcc(d.id), newPocket: () => editAcc(null, 'pocket'), newAccount: () => editAcc(null, 'bank'),
     moveMoney: () => { const pocket = accs().find(x => x.kind === 'pocket'); const from = pocket ? pocket.parent || defAcc() : defAcc(); openTx(null, { type: 'transfer', account: from, to: pocket ? pocket.id : (accs().find(x => x.id !== from) || {}).id }); },
     newSalary: () => openTx(null, { type: 'income', cat: 'Salario' }), settings: settingsSheet,
+    recPocket: d => recPocket(d.id),
     pickMonth: d => pick({ month: d.v }), skipMonth: d => skipMonth(d.m),
     pay: d => { const r = S.recurring.find(x => x.id === d.id); openTx(null, { type: r.debtId ? 'debt' : 'expense', amount: r.amount, account: r.account, group: r.group || 'life', cat: r.cat, debtId: r.debtId, recId: r.id, month: d.m, note: '' }); },
     payDebt: d => openTx(null, { type: 'debt', debtId: d.id, amount: C.debtInfo(S, S.debts.find(x => x.id === d.id)).plan, account: defAcc() }),
