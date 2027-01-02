@@ -87,12 +87,22 @@ def test_flujo_diario(p, webkit, url):
     page.click("[data-act=cuDo][data-id=cash]")
     assert state(page)["tx"][-1]["type"] == "adjust"
 
-    # exportar
-    page.click(".li[data-act=exportar]")
-    summary = page.locator("pre.sum")
-    expect(summary).to_contain_text("Saldo Actual Total")
-    expect(summary).to_contain_text("Gasolina")
-    page.click("#sheet [data-act=closeSheet].x")
+    # exportar para Claude: un toque y sale un solo archivo, sin ventanas
+    page.evaluate("""() => {
+        window.sharedFiles = [];
+        navigator.canShare = () => true;
+        navigator.share = async d => { for (const f of d.files) sharedFiles.push([f.name, f.type, await f.text()]); };
+    }""")
+    page.tap(".li[data-act=exportClaude]")
+    page.wait_for_function("() => window.sharedFiles.length")
+    files = page.evaluate("window.sharedFiles")
+    assert len(files) == 1 and re.fullmatch(r"MiCaja-para-Claude-\d{4}-\d\d-\d\d\.txt", files[0][0]), files[0][:2]
+    text = files[0][2]
+    for part in ("Saldo Actual Total", "Gasolina", "## Todos los movimientos (4)", "Versión: " + page.evaluate("MC_VERSION"), "Google Drive: sin conectar"):
+        assert part in text, part
+    odd = re.findall(r".*(?:undefined|NaN).*", text.split("## La app en este teléfono")[0])
+    assert not odd, odd
+    expect(page.locator("#sheet")).to_have_count(0)
 
     # los datos sobreviven a recargar
     total = state(page)["tx"]

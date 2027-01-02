@@ -11,7 +11,7 @@ Es una PWA: se publica como página web y se instala en el iPhone desde Safari c
 ## 2. Instalarla en el iPhone
 Abre la URL en **Safari** → Compartir ⬆︎ → **Agregar a pantalla de inicio**. Ábrela desde el ícono.
 
-La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Configurar → Exportar → Respaldo JSON** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
+La app instalada y Safari guardan los datos **por separado**. Si ya llenaste datos en Safari: allí **Configurar → Respaldo y archivos → Guardar respaldo** → Guardar en Archivos, y en la app instalada **Importar respaldo**.
 
 **En Android:** abre la URL en **Chrome** (no dentro de WhatsApp) → toca **Instalar app** en la tarjeta de Hoy, o **⋮ → Agregar a pantalla de inicio → Instalar**. La app instalada usa los mismos datos que Chrome.
 
@@ -44,11 +44,11 @@ Se crea la carpeta **Mi Caja** en tu Drive con `finanzas.json`, `Resumen_para_Cl
 
 **Modo Prueba.** La autorización vence a los 7 días y Google la vuelve a pedir. Si te molesta, en **Público** → **Publicar app**. El permiso `drive.file` está clasificado como no sensible, así que no debería exigir la verificación completa; revisa lo que te indique la consola antes de confirmar.
 
-**Plan B** sin Google: **Configurar → Exportar → Respaldo JSON** → Compartir → Guardar en Archivos.
+**Plan B** sin Google: **Configurar → Respaldo y archivos → Guardar respaldo** → Compartir → Guardar en Archivos.
 
 ## 4. Trabajar con Claude
-- **Configurar → Exportar → Copiar resumen para Claude** y pégalo en el chat del proyecto. Trae saldos, en qué se va la plata, obligaciones, deudas (Avalancha), alertas y movimientos del ciclo.
-- Con Drive conectado, el mismo resumen se actualiza en `Mi Caja/Resumen_para_Claude.md`.
+- **Configurar → Exportar para Claude**: sale un solo archivo de texto; adjúntalo en el chat. Trae todo: saldos, plan, deudas, alertas, historial, todos los movimientos, tu configuración y el estado de la app. Las fotos, el PIN y los accesos de Google no van. Lleva tus notas completas: compártelo solo donde confíes.
+- Con Drive conectado, ese mismo archivo queda en `Mi Caja/Resumen_para_Claude.md` y se actualiza solo en cada sincronización. El botón te deja elegir: **Actualizar en Drive** o **Compartir archivo**.
 - Para recuperar datos en otro teléfono: **Importar respaldo** (fusiona por registro).
 
 ## Primer arranque
@@ -131,7 +131,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Repetir hoy:** abre un movimiento y cópialo con la fecha actual.
 - **Centavos:** escribe la coma y hasta dos decimales. Solo se muestran cuando los hay.
 - **Plan → Deudas → Simular un abono:** qué pasa con un abono extra al mes o uno único. Necesita saldo, tasa EA y pago al mes; las de cuotas fijas muestran meses, no ahorro de intereses.
-- **Respaldo con fotos:** **Configurar → Exportar → Respaldo con fotos** incluye los comprobantes. El archivo no lleva contraseña.
+- **Respaldo con fotos:** **Configurar → Respaldo y archivos → Respaldo con fotos** incluye los comprobantes. El archivo no lleva contraseña.
 - **Fijo pagado antes del salario:** cuenta para el ciclo nuevo si lo pagaste hasta 15 días antes del vencimiento y el mes anterior ya estaba pagado.
 - **Seguridad:** la app solo ejecuta su propio código y el ingreso de Google. El PIN tapa la pantalla; no cifra los datos.
 

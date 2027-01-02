@@ -71,7 +71,7 @@
     if (syncing) return false; if (Store.inMemory()) { if (interactive) toast('En modo sin guardar no se sincroniza'); return false; } syncing = true; syncErr = ''; render();
     let ok = false;
     try {
-      const r = await Sync.run({ Core: C, Store, getState: () => S, setState: m => { S = C.mergeStates(S, m); }, summary: s => C.exportSummary(s, today()), files: s => [{ name: 'movimientos.csv', text: csvText(C.exportCSV(s, { sep: ';' })) }, { name: 'deudas.csv', text: csvText(C.exportDebtsCSV(s, ';')) }, { name: 'fijos.csv', text: csvText(C.exportFixedCSV(s, ';')) }] }, interactive);
+      const r = await Sync.run({ Core: C, Store, getState: () => S, setState: m => { S = C.mergeStates(S, m); }, summary: claudeText, files: s => [{ name: 'movimientos.csv', text: csvText(C.exportCSV(s, { sep: ';' })) }, { name: 'deudas.csv', text: csvText(C.exportDebtsCSV(s, ';')) }, { name: 'fijos.csv', text: csvText(C.exportFixedCSV(s, ';')) }] }, interactive);
       await Store.save(S); tell('saved');
       if ($('#setupbox') && S.setupDone) closeSheet(); // se recuperaron datos: ya no hace falta el asistente
       if (interactive) toast(`Sincronizado ✓ (${r.up} recibos subidos, ${r.down} bajados)`);
@@ -215,7 +215,7 @@
   function installCard() {
     if (installed() || local('mc_noinstall') || !(isIOS() || isAndroid())) return '';
     if (isAndroid()) return `<div class="card install"><b>📲 Instálala en tu teléfono</b><div class="small">${installPrompt ? 'Queda como una app más. Lo que ya llenaste se conserva.' : 'En <b>Chrome</b> (no dentro de WhatsApp) toca <b>⋮</b> → <b>Agregar a pantalla de inicio</b> → <b>Instalar</b>. Lo que ya llenaste se conserva.'}</div><div class="row">${installPrompt ? '<button class="btn sm primary" data-act="install">Instalar app</button>' : ''}<button class="btn sm" data-act="dismissInstall">Entendido</button></div></div>`;
-    const keep = S.setupDone ? 'La app instalada empieza vacía: antes guarda un respaldo en <b>Configurar → Exportar → Respaldo JSON</b> y allá toca <b>Importar respaldo</b>.' : 'Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.';
+    const keep = S.setupDone ? 'La app instalada empieza vacía: antes guarda un respaldo en <b>Configurar → Respaldo y archivos → Guardar respaldo</b> y allá toca <b>Importar respaldo</b>.' : 'Hazlo antes de poner tus saldos: la app instalada guarda sus datos aparte del navegador.';
     return `<div class="card install"><b>📲 Instálala en tu iPhone</b><div class="small">Abre este enlace en <b>Safari</b> → Compartir ⬆︎ → <b>Agregar a pantalla de inicio</b>. ${keep}</div><button class="btn sm" data-act="dismissInstall">Entendido</button></div>`;
   }
 
@@ -534,7 +534,8 @@
       cfg('cat', '🏷️', 'Categorías', 'En qué clasificas tus gastos', 'Agregar categoría'))}
     <h3>Herramientas</h3>${card(
       li('cuadre', '⚖️', 'Cuadre de saldos', 'Opcional: compara con tu banco y tu billetera' + (lastCu() ? ' · último: ' + dayLabel(lastCu()) : '')) +
-      li('exportar', '📤', 'Exportar para Claude', 'Resumen, respaldo JSON y CSV') +
+      li('exportClaude', '📤', 'Exportar para Claude', 'Un solo archivo con todo') +
+      li('exportar', '💾', 'Respaldo y archivos', 'Guardar, importar y Excel') +
       li('importar', '📥', 'Importar extracto del banco', 'Archivo CSV o TXT, con revisión previa') +
       li('drive', '☁️', 'Google Drive', Sync.connected() ? 'Conectado · carpeta “Mi Caja”' : 'Sincroniza y respalda tus datos') +
       li('adjust', '📈', 'Ajuste de fijos e ingreso', 'Aumento de salario, arriendo, seguridad social'))}
@@ -1107,21 +1108,37 @@
   const csvText = (txt) => '﻿' + txt;
   const csvRange = () => exP === 'cycle' ? { from: C.cycleOf(S, today()).start } : {};
   function exportSheet() {
-    const md = C.exportSummary(S, today()), n = C.live(S).filter(t => !csvRange().from || t.date >= csvRange().from).length;
-    sheet(`<h2>Exportar</h2>
-    <h3>Para trabajar con Claude</h3>
-    <button class="btn primary block" data-act="copySum" style="margin-bottom:8px">📋 Copiar resumen y pegarlo en el chat</button>
-    <div class="g2"><button class="btn" data-act="shareSumFile">Resumen (.md)</button><button class="btn" data-act="shareSum">Compartir texto</button></div>
-    <h3>Archivos para Excel / Sheets (CSV)</h3>
+    const n = C.live(S).filter(t => !csvRange().from || t.date >= csvRange().from).length;
+    sheet(`<h2>Respaldo y archivos</h2>
+    <h3>Respaldo</h3>
+    <p class="muted small">Sirve para recuperar tus datos en otro teléfono. “Con fotos” agrega los comprobantes y pesa más. No lleva contraseña: guárdalo en un sitio privado.</p>
+    <div class="g2" style="margin-bottom:12px"><button class="btn" data-act="shareJson">Guardar respaldo</button><label class="btn" style="text-align:center">Importar respaldo<input type="file" accept="application/json,.json" hidden id="impfile"></label></div>
+    ${C.live(S).some(t => t.receipt) ? '<button class="btn block" data-act="fullBackup" style="margin-bottom:12px">📎 Respaldo con fotos</button>' : ''}
+    <h3>Para Excel o Sheets (CSV)</h3>
     <div class="chips"><button class="chipb ${exP === 'cycle' ? 'on' : ''}" data-act="exP" data-v="cycle">Ciclo actual</button><button class="chipb ${exP === 'all' ? 'on' : ''}" data-act="exP" data-v="all">Todo el historial</button></div>
     <div class="g2" style="margin-bottom:8px"><button class="btn" data-act="shareCsv">Movimientos (${n}) .csv</button><button class="btn" data-act="shareDebts">Deudas + fijos .csv</button></div>
-    <p class="muted small">${isIOS() ? 'En el iPhone: Compartir → <b>Guardar en Archivos</b> (o directo a Drive).' : 'El archivo se comparte o queda en <b>Descargas</b>.'} Los CSV usan “;” y abren bien en Excel en español.</p>
-    <h3>Respaldo completo</h3>
-    <p class="muted small">El respaldo JSON incluye tus movimientos. “Con fotos” agrega los comprobantes y pesa más. No lleva contraseña: guárdalo en un sitio privado.</p>
-    <div class="g2" style="margin-bottom:12px"><button class="btn" data-act="shareJson">Respaldo JSON</button><label class="btn" style="text-align:center">Importar respaldo<input type="file" accept="application/json,.json" hidden id="impfile"></label></div>
-    ${C.live(S).some(t => t.receipt) ? '<button class="btn block" data-act="fullBackup" style="margin-bottom:12px">📎 Respaldo con fotos</button>' : ''}
-    <p class="muted small">Con Google Drive conectado, <b>movimientos.csv, deudas.csv, fijos.csv</b> y el resumen se actualizan solos en la carpeta “Mi Caja”.</p>
-    <h3>Vista previa del resumen</h3><pre class="sum">${esc(md)}</pre>`);
+    <p class="muted small">${isIOS() ? 'En el iPhone: Compartir → <b>Guardar en Archivos</b> (o directo a Drive).' : 'El archivo se comparte o queda en <b>Descargas</b>.'} Con Google Drive conectado, estos archivos se actualizan solos en la carpeta “Mi Caja”.</p>`);
+  }
+  // Todo el estado en un texto para Claude: el mismo que se comparte y el que queda en Drive.
+  function claudeText(s) {
+    const when = ms => ms ? new Date(ms).toLocaleString('es-CO') : 'nunca';
+    const app = [['Versión', window.MC_VERSION || '?'], ['Teléfono', isIOS() ? 'iPhone' : isAndroid() ? 'Android' : 'otro'], ['Abierta como', installed() ? 'app instalada' : 'página en el navegador'],
+      ['Google Drive', Sync.connected() ? 'conectado, última sincronización ' + when(Sync.lastSync()) + (syncErr ? ' · ' + syncErr : '') : 'sin conectar'], ['Último respaldo manual', when(Number(local('mc_backup') || 0))],
+      ['Bloqueo con PIN', Lock.enabled() ? 'activado' : 'desactivado'], ['Registro de errores', mcErrors.list().length ? '\n```\n' + mcErrors.text() + '\n```' : 'sin errores']];
+    return C.exportAll(s, today(), app);
+  }
+  // En .txt: se puede compartir y abrir en cualquier teléfono.
+  const claudeShare = () => shareFile('MiCaja-para-Claude-' + today() + '.txt', csvText(claudeText(S)), 'text/plain');
+  // Sin Drive, un toque y sale el archivo. Con Drive, se elige dónde dejarlo.
+  function exportClaude() {
+    if (!Sync.connected()) return claudeShare();
+    sheet(`<h2>Exportar para Claude</h2><p class="muted small" style="margin-top:-4px">Un solo archivo con todo. En Drive se actualiza solo cada vez que la app sincroniza.</p>
+      <button class="btn primary block" data-act="claudeDrive" style="margin-bottom:8px">☁️ Actualizar en Drive</button>
+      <button class="btn block" data-act="claudeShare">📤 Compartir archivo</button>`);
+  }
+  async function claudeDrive() {
+    if (syncing) return toast('Ya se está sincronizando, espera un momento');
+    if (await doSync(true)) { closeSheet(); toast('Listo ✓ Está en Drive: Mi Caja › Resumen_para_Claude.md'); }
   }
   // Devuelve false solo si se canceló.
   async function shareFiles(files) {
@@ -1167,14 +1184,10 @@
     S = C.mergeStates(S, j); save(); closeSheet();
     toast('Respaldo importado y fusionado ✓' + (photos ? ` · ${photos} ${photos === 1 ? 'foto' : 'fotos'}` : ''));
   }
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); } catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-    toast('Resumen copiado ✓ Pégalo en el chat con Claude');
-  }
   function openDrive() {
     const last = Sync.lastSync(), m = Sync.method();
     G = null; Sync.prepare();
-    sheet(`<div id="drivebox"><h2>Google Drive</h2><p class="muted small" style="margin-top:-4px">Crea la carpeta “Mi Caja” en tu Drive con tus datos (finanzas.json), el resumen para Claude y los comprobantes. La app solo ve lo que ella misma crea.</p>
+    sheet(`<div id="drivebox"><h2>Google Drive</h2><p class="muted small" style="margin-top:-4px">Crea la carpeta “Mi Caja” en tu Drive con tus datos (finanzas.json), el archivo para Claude y los comprobantes. La app solo ve lo que ella misma crea.</p>
     <div class="card"><div class="small">${Sync.connected() ? (Sync.hasToken() ? '✅ Conectado' : '🟡 Conectado · el permiso venció, toca Sincronizar') : '⚪ Sin conectar'}${last ? ' · última sincronización ' + new Date(last).toLocaleString('es-CO') : ''}</div>${syncErr ? `<div class="small" style="color:var(--dg);margin-top:6px">⚠ ${esc(syncErr)}</div>` : ''}</div>
     <button class="btn primary block" data-act="syncNow">${Sync.connected() ? '↻ Sincronizar ahora' : 'Conectar con Google'}</button>
     ${Sync.connected() ? '<button class="btn ghost danger block" data-act="driveOff" style="margin-top:8px">Desconectar</button>' : ''}
@@ -1232,7 +1245,7 @@
       : ['Ábrela en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).', 'Toca el botón Compartir ⬆︎.', '“Agregar a pantalla de inicio”.', 'Pon tus datos en la app instalada: guarda aparte de Safari.'];
     sheet(`<h2>Ayuda</h2><div class="card"><b>Instalarla en tu ${isAndroid() ? 'Android' : 'iPhone'}</b><ol class="small" style="padding-left:18px;margin:8px 0 0">${steps.map(s => `<li>${s}</li>`).join('')}</ol></div>
     <div class="card"><b>Dónde está cada cosa</b><div class="small" style="margin-top:6px">• <b>Hoy:</b> tus saldos, alertas y pagos cercanos.<br>• <b>Movimientos:</b> en qué se va la plata y el detalle.<br>• <b>＋:</b> registrar gasto, ingreso, transferencia o pago de deuda.<br>• <b>Plan:</b> si te alcanza hasta fin de ciclo, cómo van las deudas y qué pasa si abonas de más.<br>• <b>Configurar:</b> pagos fijos, bolsillos, deudas, cuentas, favoritos, categorías, colores y herramientas.</div></div>
-    <div class="card"><b>Rutina sugerida</b><div class="small" style="margin-top:6px">• Gastos pequeños: ＋ y un favorito (2 toques).<br>• Pagos grandes: ＋ y adjunta el pantallazo del comprobante.<br>• Cada semana: Configurar → Cuadre.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.<br>• Cuando quieras trabajar con Claude: Configurar → Exportar.</div></div>
+    <div class="card"><b>Rutina sugerida</b><div class="small" style="margin-top:6px">• Gastos pequeños: ＋ y un favorito (2 toques).<br>• Pagos grandes: ＋ y adjunta el pantallazo del comprobante.<br>• Cada semana: Configurar → Cuadre.<br>• Cuando te paguen, registra el ingreso como “Salario”: ahí arranca tu ciclo.<br>• Cuando quieras trabajar con Claude: Configurar → Exportar para Claude.</div></div>
     <div class="card"><b>Alertas automáticas</b><div class="small" style="margin-top:6px">Al guardar un gasto, la app te avisa antes si deja una cuenta en negativo, deja sin fondos un pago pendiente o rompe tu meta de ahorro.</div></div>`);
   }
 
@@ -1322,12 +1335,10 @@
     formSave: () => { const r = G.onSave(readForm()); if (r === false) return; if (r && r.then) return; const after = G.after; closeSheet(); save(); if (after) after(); },
     formDelete: () => { const after = G.after, f = G.onDelete, why = G.deleteBlock && G.deleteBlock(); if (why) return toast(why); if (!confirm('¿Eliminar? Esto no se puede deshacer.')) return; f(); closeSheet(); save(); if (after) after(); },
     cuadre: openCuadre, cuDo: d => cuDo(d.id), cuExp: d => cuExp(d.id, Number(d.d)),
-    exportar: exportSheet, copySum: () => copyText(C.exportSummary(S, today())),
-    shareSum: async () => { const t = C.exportSummary(S, today()); try { if (navigator.share) return await navigator.share({ title: 'Resumen Mi Caja', text: t }); } catch (e) { if (e.name === 'AbortError') return; } copyText(t); },
+    exportar: exportSheet, exportClaude, claudeShare, claudeDrive,
     shareJson: shareBackup, fullBackup, sendFull,
     shareCsv: () => shareFile('micaja-movimientos-' + today() + '.csv', csvText(C.exportCSV(S, Object.assign({ sep: ';' }, csvRange()))), 'text/csv'),
     shareDebts: () => shareFiles([{ name: 'micaja-deudas-' + today() + '.csv', text: csvText(C.exportDebtsCSV(S, ';')), type: 'text/csv' }, { name: 'micaja-fijos-' + today() + '.csv', text: csvText(C.exportFixedCSV(S, ';')), type: 'text/csv' }]),
-    shareSumFile: () => shareFile('Resumen_para_Claude-' + today() + '.md', C.exportSummary(S, today()), 'text/markdown'),
     exP: d => { exP = d.v; exportSheet(); },
     debtsUpdate, adjust: adjustSheet, adjCalc,
     simOpen: () => { sim = { id: null, extra: 0, once: 0 }; simSheet(); }, simPick: d => { sim.id = d.v; simSheet(); }, simFix: d => editDebt(d.id, simSheet),

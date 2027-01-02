@@ -776,4 +776,32 @@ t('alcancía: la fecha viaja al sincronizar, una dañada se descarta y sale en e
   assert.ok(!Core.exportSummary(base(), '2026-12-02').includes('Alcancías'));
 });
 
+t('exportar para Claude: un solo archivo con todo y sin lo eliminado', () => {
+  const s = conDetalles(), T = '2026-12-02';
+  s.accounts.push({ id: 'meta', name: 'Viaje', kind: 'pocket', parent: 'bank', locked: true, opening: 100, goal: 400, updated: 1 });
+  const old = gasto('c_tinto', 1500, { date: '2026-09-03', note: 'viejo | con barra\ny salto' }), fijo = tx({ type: 'expense', account: 'bank', amount: 35000, group: 'surv', cat: 'celular', recId: 'r_celular', receipt: 'rc_1' });
+  const gone = gasto('hormiga', 99, { note: 'ELIMINADO', deleted: true });
+  s.tx.push(old, fijo, gone, tx({ type: 'transfer', account: 'bank', to: 'cash', amount: 7 }));
+  s.favorites.push({ id: 'f_x', label: 'FAVBORRADO', deleted: true });
+  const md = Core.exportAll(s, T, [['Versión', 'v1']]);
+  for (const h of ['Cómo leer este archivo', 'Saldos por cuenta', 'Obligaciones del ciclo', 'Deudas (orden Avalancha)', 'Alertas', 'Alcancías (bolsillos con meta)', 'Plan hasta el próximo salario', 'Historial por ciclo', 'Configuración completa (JSON)', 'La app en este teléfono']) assert.strictEqual(md.split('## ' + h).length, 2, h);
+  const live = Core.live(s);
+  assert.ok(md.includes(`## Todos los movimientos (${live.length})`) && !md.includes('## Movimientos del ciclo'));
+  for (const x of live) assert.strictEqual(md.split(`| ${x.id} |`).length, 2, 'cada movimiento sale una vez');
+  assert.ok(md.includes('viejo / con barra y salto') && md.includes('Gasto hormiga › Tinto'), 'trae los movimientos de ciclos viejos');
+  assert.ok(md.includes('| Celular | sí | ' + fijo.id + ' |'));
+  assert.ok(!md.includes('ELIMINADO') && !md.includes('FAVBORRADO'));
+  assert.ok(md.includes('- Versión: v1'));
+  // la configuración se puede leer de vuelta y está completa
+  const cfg = JSON.parse(md.split('```json\n')[1].split('\n```')[0]);
+  for (const k of ['accounts', 'categories', 'recurring', 'debts', 'favorites', 'cuadres']) assert.deepStrictEqual(cfg[k], JSON.parse(JSON.stringify(Core.act(s[k]))), k);
+  assert.deepStrictEqual(cfg.settings, JSON.parse(JSON.stringify(s.settings)));
+  assert.strictEqual(cfg.tx, undefined, 'los movimientos no se repiten');
+});
+t('exportar para Claude: funciona sin datos', () => {
+  const s = Seed.create(), md = Core.exportAll(s, '2026-12-02');
+  assert.ok(md.includes('## Todos los movimientos (0)') && !/undefined|NaN/.test(md), md);
+  JSON.parse(md.split('```json\n')[1].split('\n```')[0]);
+});
+
 console.log(`\n${n} pruebas OK`);

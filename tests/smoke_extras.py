@@ -127,6 +127,18 @@ def test_drive_sincroniza_y_recupera(p, browsers, url):
         assert drive.named(name), "falta en Drive: " + name
     close_sheet(page)
 
+    # el archivo para Claude en Drive trae todo, y el botón lo deja al día sin crear otro
+    claude = lambda: drive.named("Resumen_para_Claude.md")["content"].decode("utf-8")
+    assert "## Todos los movimientos (0)" in claude() and "## Configuración completa (JSON)" in claude()
+    page.evaluate("() => window.__app.S.accounts.push({ id: 'nuevo', name: 'Recién creado', kind: 'pocket', parent: 'bank', locked: true, opening: 0, updated: Date.now() })")
+    page.click(".li[data-act=exportClaude]")
+    expect(page.locator("[data-act=claudeShare]")).to_be_visible()
+    page.click("[data-act=claudeDrive]")
+    expect(page.locator("#toast")).to_contain_text("Está en Drive")
+    expect(page.locator("#sheet")).to_have_count(0)
+    assert "Recién creado" in claude()
+    assert sum(f["name"] == "Resumen_para_Claude.md" for f in drive.files.values()) == 1
+
     # al reabrir sin permiso vigente NO se abre la ventana de Google; hay un botón para tocar
     page.evaluate("sessionStorage.clear()")
     page.reload()
