@@ -557,6 +557,86 @@ t('un fijo pagado antes del salario queda pagado en el ciclo nuevo', () => {
   s.setupDate = '2026-11-20'; s.tx = [pay('2026-11-28'), salary('2026-11-30')];
   assert.strictEqual(Core.obligations(s, '2026-12-01')[0].status, 'paid');
 });
+// Salario el 17 de diciembre; un fijo que vence el 15 y otro el 5. La app se usa desde el 3 de diciembre.
+function atrasados(txs) {
+  const s = base(); s.settings.payday = 0; s.setupDate = '2026-12-03'; s.debts = [];
+  const rec = (id, day, amount) => ({ id, name: id, amount, day, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: '2026-12-03', updated: 0 });
+  s.recurring = [rec('quince', 15, 300000), rec('cinco', 5, 50000)];
+  s.tx = [tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 2000000, date: '2026-12-17' })].concat(txs || []);
+  return s;
+}
+const paga = (recId, date, o) => tx(Object.assign({ type: 'expense', account: 'bank', amount: 1000, group: 'surv', cat: 'vivienda', recId, date }, o));
+const estados = (s, today, id) => Core.obligations(s, today).filter(o => o.rec.id === id).map(o => o.month + ' ' + o.status);
+t('fijo pagado tarde, ya en el ciclo nuevo: cubre el mes atrasado y el siguiente se sigue pidiendo', () => {
+  const s = atrasados([paga('quince', '2026-12-17')]);
+  assert.deepStrictEqual(estados(s, '2027-01-02', 'quince'), ['2026-12 paid', '2027-01 pending']);
+  assert.ok(Core.upcoming(s, '2027-01-02').items.some(i => i.rec.id === 'quince' && i.due === '2027-01-15'));
+  s.tx.push(paga('quince', '2027-01-14'));
+  assert.deepStrictEqual(estados(s, '2027-01-16', 'quince'), ['2026-12 paid', '2027-01 paid']);
+});
+t('lo vencido no desaparece al empezar otro ciclo: se resta de lo libre hasta pagarlo o marcarlo', () => {
+  const s = atrasados(), T = '2026-12-18';
+  assert.deepStrictEqual(estados(s, T, 'quince'), ['2026-12 overdue', '2027-01 pending']);
+  const al = Core.alerts(s, T).filter(a => a.key.startsWith('due:quince'));
+  assert.deepStrictEqual(al.map(a => a.key), ['due:quince@2026-12']);
+  const r = s.recurring[0], free = Core.upcoming(s, T).free;
+  Core.skipMonth(r, '2026-12');
+  assert.deepStrictEqual(estados(s, T, 'quince'), ['2027-01 pending']);
+  assert.strictEqual(Core.upcoming(s, T).free, free + 300000);
+  Core.skipMonth(r, '2026-12', false); assert.deepStrictEqual(r.skip, []);
+  assert.deepStrictEqual(estados(s, '2027-03-01', 'quince').slice(0, 1), ['2027-01 overdue']); // más de 60 días: ya no se insiste
+});
+t('un fijo nuevo o reactivado no cobra meses de antes de existir', () => {
+  const s = atrasados(); s.recurring[0].since = '2026-12-20';
+  assert.deepStrictEqual(estados(s, '2026-12-21', 'quince'), ['2027-01 pending']);
+  delete s.recurring[0].since; // sin fecha conocida tampoco se arrastra nada
+  assert.deepStrictEqual(estados(s, '2026-12-21', 'quince'), ['2027-01 pending']);
+  s.recurring[0].id = new Date(2026, 11, 4).getTime().toString(36) + 'abcde'; // creado antes de vencer
+  assert.deepStrictEqual(estados(s, '2026-12-21', s.recurring[0].id), ['2026-12 overdue', '2027-01 pending']);
+  const d = { id: 'd_x', name: 'X', kind: 'saldo', plan: 10, startBalance: 100, original: 100 }; s.debts.push(d);
+  const r = Core.setDebtPayment(s, d, 5, 'bank'); assert.strictEqual(r.since, Core.todayStr());
+  r.since = '2026-01-01'; Core.setDebtPayment(s, d, 6, 'bank'); assert.strictEqual(r.since, '2026-01-01');
+  r.active = false; Core.setDebtPayment(s, d, 6, 'bank'); assert.strictEqual(r.since, Core.todayStr());
+});
+t('el mes elegido a mano manda sobre la fecha', () => {
+  const p = paga('cinco', '2026-12-18'), s = atrasados([p]), r = s.recurring[1], T = '2027-01-02';
+  assert.deepStrictEqual(Core.monthChoices(s, r, p), { sel: '2026-12', options: ['2026-11', '2026-12', '2027-01'].map(month => ({ month, paid: false })) });
+  assert.deepStrictEqual(estados(s, T, 'cinco'), ['2026-12 paid', '2027-01 soon']);
+  p.month = '2027-01';
+  assert.deepStrictEqual(estados(s, T, 'cinco'), ['2026-12 overdue', '2027-01 paid']);
+  const c = Core.monthChoices(s, r, { date: T }); // uno nuevo propone el que falta
+  assert.deepStrictEqual([c.sel, c.options.find(o => o.month === '2027-01').paid], ['2026-12', true]);
+  r.day = 10; assert.strictEqual(estados(s, T, 'cinco').pop(), '2027-01 paid'); // cambiar el día no pierde el pago
+  p.deleted = true; assert.ok(!estados(s, T, 'cinco').some(x => x.endsWith('paid')));
+});
+t('mes y meses quitados: un dato dañado se descarta sin perder el registro', () => {
+  const s = Core.sanitize({ tx: [{ id: 'a', month: '2026-13' }, { id: 'b', month: '2026-12' }], recurring: [{ id: 'r', skip: ['2026-12', '<b>', 4], since: 'x' }, { id: 'q', skip: 'no' }] });
+  assert.deepStrictEqual(s.tx, [{ id: 'a' }, { id: 'b', month: '2026-12' }]);
+  assert.deepStrictEqual(s.recurring, [{ id: 'r', skip: ['2026-12'] }, { id: 'q', skip: [] }]);
+});
+t('importar extracto: un fijo queda con el mes de su vencimiento', () => {
+  const s = atrasados([paga('quince', '2026-12-17')]);
+  const rows = Core.parseDelimited('FECHA;DESCRIPCION;VALOR\n14/01/2027;PSE;-300.000\n'), c = Core.importCandidates(s, rows, Core.guessMapping(rows), 'bank', '2027-01-16')[0];
+  assert.strictEqual(c.what, 'r|quince');
+  assert.strictEqual(Core.importTx(s, c).month, '2027-01');
+  assert.strictEqual(Core.importTx(s, Object.assign({}, c, { what: 'r|cinco' })).month, undefined);
+});
+t('a este ritmo: hasta qué día alcanza lo libre, sin contar lo apartado', () => {
+  const s = dailyCase(0), T = '2026-12-10', bank = s.accounts.find(a => a.id === 'bank'), daily = Core.projection(s, T).daily;
+  bank.opening = 0; s.accounts.find(a => a.id === 'cash').opening = 0;
+  const long = Core.runway(s, T);
+  assert.deepStrictEqual([long.short, long.until, long.left > 0], [false, '2026-12-31', true]);
+  assert.ok(!Core.alerts(s, T).some(a => a.key === 'runway'));
+  const leave = days => { bank.opening = 0; bank.opening = Math.round(daily * days) - Core.totals(s).available; };
+  leave(5.5);
+  assert.deepStrictEqual([Core.runway(s, T).short, Core.runway(s, T).until], [true, '2026-12-14']); // hoy + 4
+  const a = Core.alerts(s, T).find(x => x.key === 'runway');
+  assert.ok(a.level === 'warn' && a.msg.includes('hasta el lun 14 dic') && a.msg.includes('jue 31 dic'), a.msg);
+  leave(.5); assert.ok(Core.alerts(s, T).find(x => x.key === 'runway').msg.includes('se acaba hoy'));
+  assert.strictEqual(Core.alerts(s, T).find(x => x.key === 'runway').level, 'danger');
+  leave(-1); assert.strictEqual(Core.runway(s, T), null); // ya no hay nada libre: lo dicen otros avisos
+  leave(5.5); assert.ok(Core.exportAll(s, T).includes('alcanza hasta el 2026-12-14'));
+});
 t('comprobantes de un respaldo: solo imágenes en base64 con identificador propio', () => {
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:image/jpeg;base64,QUJD'), 'QUJD');
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:application/octet-stream;base64,QUI='), 'QUI=');

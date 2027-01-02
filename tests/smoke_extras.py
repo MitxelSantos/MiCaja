@@ -1023,7 +1023,7 @@ def test_salario_arranca_el_ciclo(p, browsers, url):
     expect(page.locator(".hdr")).to_contain_text("del mes")
     page.click("#tabbar [data-t=plan]")
     expect(page.locator(".card.free")).to_contain_text("hasta fin de mes")
-    expect(page.locator("#app")).not_to_contain_text("a este ritmo")
+    expect(page.locator("#pace")).to_have_count(0)
     page.click("#tabbar [data-t=home]")
     page.click(".salary")
     page.fill(".amountin", "3000000")
@@ -1032,7 +1032,8 @@ def test_salario_arranca_el_ciclo(p, browsers, url):
     expect(page.locator(".hdr")).to_contain_text("día 1 del ciclo")
     page.click("#tabbar [data-t=plan]")
     expect(page.locator(".card.free")).not_to_contain_text("hasta fin de mes")
-    expect(page.locator("#app")).to_contain_text("a este ritmo")
+    expect(page.locator(".payline")).to_contain_text("Próximo salario")
+    expect(page.locator("#pace")).to_have_count(0)  # el primer día todavía no hay ritmo que medir
     assert not errors, errors
     ctx.close()
 
@@ -1205,6 +1206,128 @@ def test_alcancias(p, browsers, url):
     page.locator("[data-act=txSave]").tap()
     expect(page.locator("#toast")).to_contain_text("¡Llegaste a la meta de Marranito!")
     assert not errors, errors
+    ctx.close()
+
+
+def test_pagos_atrasados_por_mes(p, browsers, url):
+    """Un pago tardío cubre su mes, lo vencido sigue visible y el mes se puede cambiar o quitar."""
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    # ciclo que empezó hace 5 días; los dos fijos vencieron el día anterior, en el ciclo pasado
+    names = page.evaluate("""() => {
+      const C = Core, S = window.__app.S, t = C.todayStr(), pay = C.addDays(t, -5), due = C.addDays(t, -6), day = Number(due.slice(8));
+      S.setupDate = C.addDays(t, -20);
+      const rec = (id, name) => ({ id, name, amount: 100000, day, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: S.setupDate, updated: 1 });
+      S.recurring.push(rec('ra', 'Arriendo'), rec('rb', 'Internet'));
+      S.tx.push({ id: 'sal', type: 'income', cat: 'Salario', account: 'bank', amount: 2000000, date: pay, updated: 1 });
+      const m = due.slice(0, 7), n = Number(m.slice(5)) - 1;
+      return { month: m, name: C.monthName(m), next: C.monthName(C.mkDate(Number(m.slice(0, 4)), n + 2, 1).slice(0, 7)) };
+    }""")
+    page.tap("#tabbar [data-t=plan]")
+    late = page.locator(f".step.overdue [data-act=pay][data-m='{names['month']}']")
+    expect(late).to_have_count(2)
+    free = page.locator(".card.free .total").inner_text()
+
+    late.first.tap()
+    expect(page.locator("[data-act=pickMonth].on")).to_have_text(names["name"])
+    fits = page.evaluate("() => { const e = document.querySelector('#sheet .panel'); return e.scrollWidth <= e.clientWidth }")
+    assert fits, "el formulario se sale de la pantalla"
+    page.locator("[data-act=txSave]").tap()
+    if page.locator("[data-act=txForce]").count():
+        page.locator("[data-act=txForce]").tap()
+    expect(page.locator("#sheet")).to_have_count(0)
+    tx = next(t for t in state(page)["tx"] if t.get("recId") == "ra")
+    assert tx["month"] == names["month"]
+    expect(late).to_have_count(1)
+    expect(page.locator(".card.free .total")).to_have_text(free)  # lo vencido ya estaba restado
+    expect(page.locator("details", has_text="Ya pagados (1)")).to_contain_text("el de " + names["name"])
+
+    # era el del mes siguiente: se corrige y el atrasado vuelve a pedirse
+    page.locator("details summary", has_text="Ya pagados").tap()
+    page.locator(f"details [data-act=openTx][data-id='{tx['id']}']").tap()
+    page.locator("[data-act=pickMonth]", has_text=names["next"]).tap()
+    page.locator("[data-act=txSave]").tap()
+    expect(late).to_have_count(2)
+
+    # el otro ya estaba pago por fuera
+    late.last.tap()
+    page.locator("[data-act=skipMonth]").tap()
+    expect(page.locator("#toast")).to_contain_text("ya no pido el de " + names["name"])
+    expect(late).to_have_count(1)
+    page.locator("[data-act=toastAct]").tap()
+    expect(late).to_have_count(2)
+    assert not errors, errors
+    ctx.close()
+
+
+def test_aviso_de_hasta_cuando_alcanza(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page, bank="400000", cash="0", pocket="900000")
+    page.evaluate("""() => {
+      const C = Core, S = window.__app.S, t = C.todayStr();
+      S.setupDate = C.addDays(t, -20);
+      S.tx.push({ id: 'sal', type: 'income', cat: 'Salario', account: 'bank', amount: 1000000, date: C.addDays(t, -9), updated: 1 });
+      for (let i = 0; i < 10; i++) S.tx.push({ id: 'g' + i, type: 'expense', group: 'life', cat: 'otros', account: 'bank', amount: 100000, date: C.addDays(t, -i), updated: 1 });
+    }""")
+    until = page.evaluate("() => { const C = Core; return C.fdate(C.addDays(C.todayStr(), 3)) }")
+    page.tap("#tabbar [data-t=plan]")
+    expect(page.locator("#pace")).to_contain_text("alcanza hasta el " + until)
+    expect(page.locator("#app")).not_to_contain_text("ahorrarías")
+    page.tap("#tabbar [data-t=home]")
+    expect(page.locator("#app .alert", has_text="alcanza hasta el " + until)).to_be_visible()
+    assert not errors, errors
+    ctx.close()
+
+
+def test_drive_sube_lo_registrado_mientras_sincroniza(p, browsers, url):
+    drive = FakeDrive()
+    ctx = phone_with_drive(p, browsers["chromium"], drive)
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    open_more(page, "drive")
+    page.click("[data-act=syncNow]")
+    expect(page.locator("#toast")).to_contain_text("Sincronizado", timeout=10000)
+    close_sheet(page)
+
+    # mientras sube el resumen (finanzas.json ya subió) se registra otro movimiento
+    page.evaluate("""() => {
+      const real = window.fetch; let once = true;
+      window.fetch = (url, opt) => {
+        if (once && opt && opt.method === 'PATCH' && opt.body && opt.body.type === 'text/markdown') {
+          once = false;
+          window.__app.S.tx.push({ id: 'tarde', type: 'expense', group: 'life', cat: 'otros', account: 'cash', amount: 777, date: Core.todayStr(), updated: Date.now() });
+          Sync.markPending();
+        }
+        return real(url, opt);
+      };
+    }""")
+    page.evaluate("document.querySelector('.pill.ok').dataset.act = 'quickSync'")
+    page.click(".pill.ok")
+    expect(page.locator(".pill", has_text="por subir")).to_be_visible(timeout=10000)
+    expect(page.locator(".pill.ok")).to_be_visible(timeout=15000)
+    assert any(t["id"] == "tarde" for t in json.loads(drive.named("finanzas.json")["content"])["tx"])
+    assert not errors, errors
+    ctx.close()
+
+
+def test_registro_de_errores_cabe_en_la_pantalla(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    page.goto(url)
+    setup(page)
+    page.evaluate("mcErrors.log('Drive (sin conexión): Load failed · GET /drive/v3/files/… · app en segundo plano · ' + 'texto largo '.repeat(20))")
+    open_more(page, "errlog")
+    box = page.locator("#sheet pre.sum")
+    expect(box).to_contain_text("segundo plano")
+    assert box.evaluate("e => e.scrollWidth <= e.clientWidth"), "el registro se sale de la pantalla"
     ctx.close()
 
 
@@ -1436,6 +1559,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_alcancias, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_pagos_atrasados_por_mes, test_aviso_de_hasta_cuando_alcanza, test_drive_sube_lo_registrado_mientras_sincroniza, test_alcancias, test_registro_de_errores_cabe_en_la_pantalla, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]
