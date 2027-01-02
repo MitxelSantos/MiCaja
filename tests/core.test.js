@@ -715,4 +715,65 @@ t('detalles: viajan en la sincronización y salen en las exportaciones', () => {
   assert.ok(md.includes('## Detalle dentro de las categorías') && md.includes('| Gasto hormiga (antojos, tinto…) | Tinto | $1.500 | 1 |'), md);
 });
 
+const conMeta = o => {
+  const s = base(); s.recurring = []; s.debts = []; s.tx = [];
+  s.accounts.push(Object.assign({ id: 'meta', name: 'Viaje', kind: 'pocket', parent: 'bank', locked: true, opening: 100000, goal: 400000, updated: 1 }, o));
+  return s;
+};
+t('alcancía: cuánto falta y cuánto guardar por semana', () => {
+  const info = (o, today = '2026-12-02') => { const s = conMeta(o); return Core.goalInfo(s, s.accounts.find(a => a.id === 'meta'), today); };
+  const g = info({ goalDate: '2027-01-13' }); // 42 días = 6 semanas
+  assert.deepStrictEqual([g.balance, g.left, g.pct, g.days, g.weeks, g.perWeek, g.done, g.late], [100000, 300000, 0.25, 42, 6, 50000, false, false]);
+  const r = info({ goalDate: '2026-12-20' }); // 18 días: caben 3 aportes; redondea hacia arriba
+  assert.strictEqual(r.weeks, 3);
+  const q = info({ goal: 200100, goalDate: '2026-12-20' });
+  assert.ok(q.perWeek % 100 === 0 && q.perWeek * q.weeks >= q.left, q.perWeek);
+  assert.deepStrictEqual([info({}).by, info({}).perWeek], [null, null]);
+  assert.deepStrictEqual([info({ goalDate: '2026-12-02' }).weeks, info({ goalDate: '2026-12-02' }).late], [1, false]);
+  const late = info({ goalDate: '2026-12-01' }); assert.deepStrictEqual([late.late, late.perWeek], [true, null]);
+  const done = info({ opening: 450000, goalDate: '2026-12-01' }); assert.deepStrictEqual([done.done, done.left, done.pct, done.late, done.perWeek], [true, 0, 1, false, null]);
+  assert.strictEqual(info({ opening: -50 }).pct, 0);
+  assert.strictEqual(info({ goal: 0 }), null);
+  assert.strictEqual(info({ kind: 'bank' }), null);
+});
+t('alcancías: primero las que faltan por fecha, al final las cumplidas, sin las quitadas', () => {
+  const s = conMeta({ id: 'sin', name: 'Sin fecha' }), add = o => s.accounts.push(Object.assign({}, s.accounts.find(a => a.id === 'sin'), o));
+  add({ id: 'ok', opening: 400000, goalDate: '2026-12-10' }); add({ id: 'feb', goalDate: '2027-02-01' }); add({ id: 'ene', goalDate: '2027-01-01' });
+  add({ id: 'borrada', deleted: true }); add({ id: 'nometa', goal: 0 });
+  assert.deepStrictEqual(Core.goals(s, '2026-12-02').map(g => g.acc.id), ['ene', 'feb', 'sin', 'ok']);
+  assert.deepStrictEqual(Core.goals(base(), '2026-12-02'), []);
+});
+t('guardar en la alcancía: baja lo que se puede gastar por día y no toca el total ni el gasto', () => {
+  const T = '2026-12-02', s = conMeta(), acc = s.accounts.find(a => a.id === 'meta'), u = Core.upcoming(s, T);
+  const i = Core.saveImpact(s, acc, 110000, T);
+  assert.strictEqual(s.tx.length, 0, 'calcular no guarda nada');
+  assert.deepStrictEqual([i.enough, i.perDayBefore, i.free, i.perDay, i.reached], [true, u.perDay, u.free - 110000, Math.floor((u.free - 110000) / u.daysLeft), false]);
+  const before = Core.totals(s), pr = Core.projection(s, T).projectedSavings;
+  s.tx.push(Core.saveTx(s, acc, 110000, T));
+  const after = Core.totals(s);
+  assert.deepStrictEqual([after.total, after.available, after.byAccount.meta], [before.total, before.available - 110000, 210000]);
+  assert.strictEqual(Core.projection(s, T).projectedSavings, pr);
+  assert.strictEqual(Core.saveImpact(s, acc, 190000, T).reached, true);
+  s.tx.push(Core.saveTx(s, acc, 190000, T));
+  assert.strictEqual(Core.saveImpact(s, acc, 1000, T).reached, false, 'solo avisa la primera vez');
+  assert.strictEqual(Core.saveImpact(s, acc, 99999999, T).enough, false);
+});
+t('guardar en la alcancía: sale de la cuenta donde está, aunque sea efectivo', () => {
+  const s = conMeta({ parent: 'cash' }), acc = s.accounts.find(a => a.id === 'meta');
+  assert.strictEqual(Core.saveTx(s, acc, 5000, '2026-12-02').account, 'cash');
+  assert.deepStrictEqual([Core.saveImpact(s, acc, 18000, '2026-12-02').enough, Core.saveImpact(s, acc, 18001, '2026-12-02').enough], [true, false]);
+  delete acc.parent; assert.strictEqual(Core.pocketSource(s, acc).id, 'bank'); // bolsillos de versiones viejas
+  acc.parent = 'ya_no_existe'; assert.ok(Core.pocketSource(s, acc));
+  acc.locked = false; acc.parent = 'bank'; // sin apartar sigue disponible: el gasto diario no cambia
+  const i = Core.saveImpact(s, acc, 5000, '2026-12-02'); assert.strictEqual(i.free, i.freeBefore);
+});
+t('alcancía: la fecha viaja al sincronizar, una dañada se descarta y sale en el resumen', () => {
+  const s = conMeta({ goalDate: '2027-01-13', updated: 5 });
+  assert.strictEqual(Core.mergeStates(base(), s).accounts.find(a => a.id === 'meta').goalDate, '2027-01-13');
+  const bad = Core.sanitize(conMeta({ goalDate: '"><img>' })).accounts.find(a => a.id === 'meta');
+  assert.deepStrictEqual([bad.goalDate, bad.goal], [undefined, 400000]);
+  assert.ok(Core.exportSummary(s, '2026-12-02').includes('| Viaje | $100.000 | $400.000 | $300.000 | 2027-01-13 | $50.000 |'));
+  assert.ok(!Core.exportSummary(base(), '2026-12-02').includes('Alcancías'));
+});
+
 console.log(`\n${n} pruebas OK`);

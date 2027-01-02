@@ -1104,6 +1104,98 @@ def test_nota_salario_iconos_y_deuda_sin_saldo(p, browsers, url):
     ctx.close()
 
 
+def test_alcancias(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page)
+    plan = page.locator("#tabbar [data-t=plan]")
+    plan.tap()
+    expect(page.locator("#app")).not_to_contain_text("Tus alcancías")  # sin metas no aparece nada
+
+    # alcancía física: sale del efectivo, con meta y fecha
+    create(page, "pocket")
+    page.fill("#gform [name=name]", "Marranito")
+    page.select_option("#gform [name=parent]", "cash")
+    page.fill("#gform [name=goalDate]", page.evaluate("Core.addDays(Core.todayStr(), 42)"))
+    page.locator("[data-act=formSave]").tap()
+    expect(page.locator("#toast")).to_contain_text("cuánto quieres reunir")
+    page.fill("#gform [name=goal]", "30000")
+    page.locator("[data-act=formSave]").tap()
+    expect(page.locator("#sheet .item", has_text="Marranito")).to_contain_text("guarda $5.000 por semana")
+    close_sheet(page)
+    plan.tap()
+    card = page.locator(".card.goal")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("$0 de $30.000")
+    per_day = page.locator(".perday b").inner_text()
+
+    page.evaluate("() => window.__app.S.accounts.push({ id: 'casi', name: 'Casi', kind: 'pocket', parent: 'bank', locked: true, opening: 99900, goal: 100000, updated: Date.now() })")
+    page.locator("#tabbar [data-t=more]").tap()
+    page.locator("[data-act=cfgList][data-k=pocket]").tap()
+    expect(page.locator("#sheet .item", has_text="Casi")).to_contain_text("99% de la meta")  # 100% solo al llegar
+    close_sheet(page)
+    page.evaluate("() => { window.__app.S.accounts.pop(); }")
+    plan.tap()
+
+    # dos toques: Guardar y el monto, que ya dice cómo queda el gasto diario
+    card.locator("[data-act=savePocket]").tap()
+    quick = page.locator("[data-act=saveQuick][data-v='20000']")
+    expect(quick).to_contain_text("por día")
+    promised = re.search(r"\$[\d.]+", quick.locator("span").inner_text()).group()
+    quick.tap()
+    expect(page.locator("#sheet")).to_have_count(0)
+    expect(page.locator("#toast")).to_contain_text("Marranito: $20.000")
+    expect(page.locator(".perday b")).to_have_text(promised)
+    assert promised != per_day
+    last = state(page)["tx"][-1]
+    assert (last["type"], last["account"], last["amount"]) == ("transfer", "cash", 20000), last
+    page.locator("[data-act=toastAct]").tap()
+    expect(page.locator(".perday b")).to_have_text(per_day)
+    expect(card).to_contain_text("$0 de $30.000")
+
+    # otro monto: avisa antes, no deja pasar de lo que hay y celebra al llegar
+    card.locator("[data-act=savePocket]").tap()
+    page.fill("#svamt", "80001")
+    expect(page.locator("#svview")).to_contain_text("no te alcanza")
+    page.locator("[data-act=saveOther]").tap()
+    expect(page.locator("#toast")).to_contain_text("solo tienes $80.000")
+    page.fill("#svamt", "30000")
+    expect(page.locator("#svview")).to_contain_text("por día")
+    page.locator("[data-act=saveOther]").tap()
+    expect(page.locator("#toast")).to_contain_text("¡Llegaste a la meta de Marranito!")
+    expect(card).to_contain_text("¡Meta cumplida!")
+    expect(card.locator("[data-act=savePocket]")).to_have_count(0)
+
+    # la tarjeta se abre con el dedo y con los montos ocultos se pueden leer los botones
+    card.locator(".t").tap()
+    expect(page.locator("#gform [name=goal]")).to_have_value("30.000")
+    page.fill("#gform [name=goal]", "50000")
+    page.locator("[data-act=formSave]").tap()
+    close_sheet(page)
+    page.locator("#tabbar [data-t=home]").tap()
+    page.locator("[data-act=toggleHide]").tap()
+    plan.tap()
+    card.locator("[data-act=savePocket]").tap()
+    expect(page.locator("[data-act=saveQuick] b")).to_have_text(["+2.000", "+5.000", "+10.000", "+20.000"])
+    page.wait_for_timeout(200)
+    assert not re.search(r"\$\s?\d", page.evaluate("document.body.innerText"))
+    close_sheet(page)
+
+    # completar la meta con "Mover dinero" también avisa
+    page.locator("#tabbar [data-act=new]").tap()
+    page.locator("[data-act=txType][data-k=transfer]").tap()
+    page.fill(".amountin", "20000")
+    pocket = next(a["id"] for a in state(page)["accounts"] if a["name"] == "Marranito")
+    page.locator("[data-act=pickAcc][data-v=bank]").tap()
+    page.locator(f"[data-act=pickTo][data-v={pocket}]").tap()
+    page.locator("[data-act=txSave]").tap()
+    expect(page.locator("#toast")).to_contain_text("¡Llegaste a la meta de Marranito!")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_cuadre_bolsillo_y_notas(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -1332,6 +1424,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_alcancias, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

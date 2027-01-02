@@ -567,6 +567,37 @@
     return { cycle: cy, available: tt.available, pending: sum(items, i => i.amount), reserved: sum(items, i => i.covered),
       free, daysLeft, perDay: free > 0 ? Math.floor(free / daysLeft) : 0, items, paid: all.filter(o => o.status === 'paid') };
   }
+  // ---------- alcancías (bolsillos con meta) ----------
+  /* Cómo va la meta de un bolsillo. null si no tiene meta. `perWeek`: guardando eso hoy y cada 7 días se llega
+     antes de la fecha; se redondea hacia arriba a $100 para no quedar corto. */
+  function goalInfo(state, acc, today, bals) {
+    if (!acc || acc.kind !== 'pocket' || !(acc.goal > 0)) return null;
+    const balance = (bals || balances(state))[acc.id] || 0, left = Math.max(0, round2(acc.goal - balance)), done = left === 0;
+    const by = acc.goalDate || null, days = by ? diffDays(today, by) : null, late = !done && days != null && days < 0;
+    const weeks = days == null || late ? null : Math.max(1, Math.ceil(days / 7));
+    return { acc, balance, goal: acc.goal, left, done, pct: Math.min(1, Math.max(0, balance / acc.goal)), by, days, late, weeks,
+      perWeek: weeks && !done ? Math.ceil(left / weeks / 100) * 100 : null };
+  }
+  // Las que faltan por completar van primero, por fecha; las cumplidas al final.
+  function goals(state, today) {
+    const b = balances(state);
+    return act(state.accounts).map(a => goalInfo(state, a, today, b)).filter(Boolean)
+      .sort((x, y) => x.done - y.done || (x.by || '9999').localeCompare(y.by || '9999') || y.pct - x.pct);
+  }
+  // De qué cuenta sale lo que se guarda en un bolsillo: la cuenta en la que está.
+  function pocketSource(state, acc) {
+    const main = act(state.accounts).filter(a => a.kind !== 'pocket');
+    return main.find(a => a.id === (acc.parent || 'bank')) || main[0] || null;
+  }
+  const saveTx = (state, acc, amount, today) => ({ id: uid(), type: 'transfer', date: today, amount, account: (pocketSource(state, acc) || {}).id, to: acc.id, note: '', updated: Date.now() });
+  // Qué pasa si se guarda `amount` en el bolsillo, sin guardarlo todavía.
+  function saveImpact(state, acc, amount, today) {
+    const src = pocketSource(state, acc), before = upcoming(state, today), has = src ? balances(state)[src.id] : 0;
+    const next = Object.assign({}, state, { tx: (state.tx || []).concat([saveTx(state, acc, amount, today)]) }), after = upcoming(next, today);
+    const was = goalInfo(state, acc, today), now = goalInfo(next, acc, today);
+    return { enough: !!src && amount <= has, has, perDayBefore: before.perDay, perDay: after.perDay, freeBefore: before.free, free: after.free, goal: now, reached: !!now && now.done && !was.done };
+  }
+
   // Meses hasta quedar sin deudas pagando lo planeado en cada una. null = no hay deudas; Infinity = falta algún pago.
   function monthsToFree(state) {
     const av = avalanche(state);
@@ -891,7 +922,7 @@
     for (const k of NUMS) if (out[k] != null && !(typeof out[k] === 'number' && isFinite(out[k]))) {
       const n = Number(out[k]); out[k] = isFinite(n) ? n : 0;
     }
-    if (out.balAt != null && !isDate(out.balAt)) delete out.balAt;
+    for (const k of ['balAt', 'goalDate']) if (out[k] != null && !isDate(out[k])) delete out[k];
     return out;
   }
   function sanitize(state) {
@@ -942,6 +973,8 @@
     L.push(`- **Sugerencia del día:** ${suggestion(state, today)}`, '');
     L.push('## Saldos por cuenta');
     L.push(mdTable(['Cuenta', 'Tipo', 'Saldo calculado'], act(state.accounts).map(a => [a.name, a.kind + (a.locked ? ' (bloqueado)' : ''), money(tt.byAccount[a.id])])), '');
+    const gs = goals(state, today);
+    if (gs.length) L.push('## Alcancías (bolsillos con meta)', mdTable(['Bolsillo', 'Lleva', 'Meta', 'Falta', 'Fecha', 'Por semana'], gs.map(g => [g.acc.name, money(g.balance), money(g.goal), money(g.left), g.by || 'sin fecha', g.perWeek ? money(g.perWeek) : ''])), '');
     const budgets = !!state.settings.useBudgets;
     L.push(budgets ? '## Ciclo actual — presupuesto vs ejecución' : '## Ciclo actual — en qué se va');
     L.push(`Ingresos recibidos: ${money(sm.income)} · Ingreso esperado: ${state.settings.expectedIncome ? money(state.settings.expectedIncome) : 'sin definir'} · Gastado (incl. deudas): ${money(sm.spent)} · Meta de ahorro: ${money(pr.goal)} · Ahorro proyectado: ${pr.income > 0 ? money(pr.projectedSavings) : 'sin ingreso registrado'}${pr.big.count ? ` · Ritmo diario: ${money(Math.round(pr.daily))}, sin contar ${pr.big.count} ${pr.big.count === 1 ? 'gasto grande' : 'gastos grandes'} (${money(pr.big.amount)})` : ''}`, '');
@@ -994,5 +1027,5 @@
 
   function touch(r) { r.updated = Date.now(); return r; }
 
-  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, noteSuggestions, applySuggestions, suggestCats, catIcon, lacksBalance, nextPay, monthsToFree, simulable, simulate };
+  return { GROUPS, GROUP_ORDER, INCOME_SOURCES, TYPE_LABEL, uid, ymd, todayStr, parse, addDays, diffDays, mkDate, money, num, round2, pctStr, fdate, monthYear, sum, live, act, cycleFor, dueInCycle, txEffects, balances, totals, accName, catName, shortCat, rootCat, details, catTree, catLabel, breakdown, saveCategory, reclassify, payoffMonths, debtInfo, avalanche, debtOverall, obligations, cycleSummary, projection, alerts, impactOf, suggestion, mergeStates, exportSummary, exportCSV, exportDebtsCSV, exportFixedCSV, catAverages, quickCats, touch, history, pace, backupDue, exportICS, parseDelimited, parseAmount, parseDate, guessMapping, categorize, importCandidates, importTx, cycleOf, salaryAnchors, applySetup, closeAccountBlocker, setDebtPayment, settled, sanitize, receiptData, spendKey, spending, upcoming, noteSuggestions, applySuggestions, suggestCats, catIcon, lacksBalance, nextPay, goalInfo, goals, saveTx, saveImpact, pocketSource, monthsToFree, simulable, simulate };
 });

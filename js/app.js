@@ -453,6 +453,7 @@
     <h3>Pagos que vienen</h3><div class="card">${items || empty}</div>
     ${later.length ? `<h3>Desde el próximo ciclo</h3><div class="card">${later.map(r => `<div class="item wrap" data-act="editRec" data-id="${r.id}"><span class="dot pending"></span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">día ${r.day} · ${esc(C.accName(S, r.account))}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('')}</div>` : ''}
     ${u.paid.length ? `<details class="card"><summary>Ya pagados (${u.paid.length})</summary>${u.paid.map(o => `<div class="item wrap" data-act="openTx" data-id="${o.paidTx.id}"><span class="dot paid"></span><div class="grow"><div class="t">${esc(o.rec.name)}</div><div class="s">${C.fdate(o.paidTx.date)}</div></div><div class="amt">${M(o.amount)}</div></div>`).join('')}</details>` : ''}
+    ${goalCards()}
     ${pr.income > 0 ? `<button class="card rowcard" data-act="settings"><span class="e">🐖</span><span class="grow"><b>Si sigues a este ritmo ${pr.projectedSavings < 0 ? 'gastarías' : 'ahorrarías'} <span style="color:${pr.projectedSavings < pr.goal ? 'var(--dg)' : 'var(--ok)'}">${M(Math.abs(pr.projectedSavings))}</span> ${pr.projectedSavings < 0 ? 'más que tu ingreso' : 'de tu ingreso'}</b><span class="muted small">${pr.big.count ? `Gastando ${M(Math.round(pr.daily))} al día. ${pr.big.count === 1 ? 'Un gasto grande' : pr.big.count + ' gastos grandes'} (${M(pr.big.amount)}) no se ${pr.big.count === 1 ? 'cuenta' : 'cuentan'} como ritmo diario.<br>` : ''}${pr.goal ? 'Tu meta: ' + M(pr.goal) : 'Toca para definir tu meta de ahorro'}</span></span><span class="chev">›</span></button>` : ''}
     ${on.length ? '<button class="btn block" data-act="reminders">📅 Recordatorios en el Calendario</button>' : ''}
     ${rec.length ? link('goCfg', 'Agregar o cambiar pagos fijos', 'data-k="rec"') : ''}`;
@@ -678,9 +679,12 @@
       if (imp.alerts.length) { d._warn = imp; drawTx(); const b = $('.warnbox'); if (b) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     }
     if (d._blob) { const rid = d.receipt || 'rc_' + C.uid(); await Store.putReceipt(rid, d._blob); t.receipt = rid; }
+    const goalOf = () => t.to ? C.goalInfo(S, accs().find(a => a.id === t.to), today()) : null, goalWas = goalOf();
     const i = S.tx.findIndex(x => x.id === t.id); if (i >= 0) S.tx[i] = t; else S.tx.push(t);
+    const goalNow = goalOf();
     if (d._cu) cuDone(d._cu);
     closeSheet(); save();
+    if (goalNow && goalNow.done && !goalWas.done) return toast(goalMsg(goalNow));
     const bal = C.totals(S).byAccount;
     const th = S.settings.receiptThreshold || 0;
     const needR = !t.receipt && th > 0 && t.amount >= th && t.account !== 'cash' && t.type !== 'income';
@@ -847,12 +851,13 @@
   function accountsSheet() {
     const b = C.balances(S), pockets = accs().filter(a => a.kind === 'pocket'), main = accs().filter(a => a.kind !== 'pocket');
     const row = a => {
-      const sub = a.kind === 'pocket' ? 'Bolsillo de ' + C.accName(S, a.parent || 'bank') + (a.locked ? ' · apartado' : '') : (a.kind === 'cash' ? 'Efectivo' : 'Cuenta') + (a.locked ? ' · apartada' : '');
-      const pct = a.goal > 0 ? Math.max(0, Math.round(b[a.id] / a.goal * 100)) : null;
-      const goal = pct == null ? '' : `<div class="bar" style="margin:5px 0 2px"><i style="width:${Math.min(100, pct)}%"></i></div><div class="s">${pct}% de la meta ${M(a.goal)}</div>`;
-      return `<div class="item" data-act="editAcc" data-id="${a.id}"><div class="ico">${esc(a.icon || '👝')}</div><div class="grow"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div>${goal}</div><div class="amt">${M(b[a.id])}</div></div>`;
+      const sub = a.kind === 'pocket' ? 'En ' + C.accName(S, a.parent || 'bank') + (a.locked ? ' · apartado' : '') : (a.kind === 'cash' ? 'Efectivo' : 'Cuenta') + (a.locked ? ' · apartada' : '');
+      const pct = a.goal > 0 ? Math.max(0, Math.floor(b[a.id] / a.goal * 100)) : null;
+      const g = C.goalInfo(S, a, today(), b);
+      const goal = pct == null ? '' : `<div class="bar" style="margin:5px 0 2px"><i style="width:${Math.min(100, pct)}%"></i></div><div class="s">${pct}% de la meta ${M(a.goal)}</div>${g.done || !g.by ? '' : `<div class="s plan">${goalPlan(g)}</div>`}`;
+      return `<div class="item" data-act="editAcc" data-id="${a.id}"><div class="ico">${esc(a.icon || '👝')}</div><div class="grow"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div>${goal}</div><div class="amt">${M(b[a.id])}${a.kind === 'pocket' ? `<br><button class="btn sm save" data-act="savePocket" data-id="${a.id}">Guardar</button>` : ''}</div></div>`;
     };
-    sheet(`<h2>Cuentas y bolsillos</h2><p class="muted small" style="margin-top:-4px">Crea aquí cada bolsillo que abras en tu banco o en Nequi. Lo apartado cuenta en el total, pero no como disponible.</p>
+    sheet(`<h2>Cuentas y bolsillos</h2><p class="muted small" style="margin-top:-4px">Crea aquí cada bolsillo que abras en tu banco o en Nequi. Lo apartado cuenta en el total, pero no como disponible. Con una meta se vuelve una alcancía y la ves en Plan.</p>
     <h3>Bolsillos</h3><div class="card" style="padding:4px 14px">${pockets.length ? pockets.map(row).join('') : '<div class="empty">Aún no tienes bolsillos.</div>'}</div>
     <div class="g2"><button class="btn primary" data-act="newPocket">＋ Nuevo bolsillo</button><button class="btn" data-act="moveMoney">🔁 Mover dinero</button></div>
     <h3>Cuentas</h3><div class="card" style="padding:4px 14px">${main.map(row).join('')}</div><button class="btn block" data-act="newAccount">＋ Nueva cuenta</button>`);
@@ -866,7 +871,8 @@
       if (!a) fields.push({ k: 'amount', label: 'Cuánto tiene', type: 'money' },
         { k: 'source', label: '¿De dónde sale esa plata?', type: 'select', options: [{ v: 'move', l: 'La paso ahora desde esa cuenta' }, { v: 'had', l: 'Ya estaba apartada (no la he contado)' }] });
       else fields.push({ k: 'opening', label: 'Saldo inicial', type: 'money', hint: 'Cámbialo solo si lo ingresaste mal. Para meter o sacar plata usa “Mover dinero”.' });
-      fields.push({ k: 'goal', label: 'Meta (opcional)', type: 'money' }, { k: 'locked', label: 'Apartado: no contarlo como disponible', type: 'check' });
+      fields.push({ k: 'goal', label: 'Meta (opcional)', type: 'money', hint: 'Con una meta aparece en Plan como alcancía, con lo que te falta.' },
+        { k: 'goalDate', label: 'Fecha para la meta (opcional)', type: 'date', hint: 'Te dice cuánto guardar por semana para llegar.' }, { k: 'locked', label: 'Apartado: no contarlo como disponible', type: 'check' });
     } else {
       fields.push({ k: 'kind', label: 'Tipo', type: 'select', options: [{ v: 'bank', l: 'Cuenta bancaria o billetera digital' }, { v: 'cash', l: 'Efectivo' }] },
         { k: 'opening', label: 'Saldo inicial', type: 'money', hint: 'Saldo con el que empezó a contar la app. Para diferencias usa el Cuadre.' },
@@ -878,8 +884,10 @@
       fields,
       onSave(o) {
         if (!o.name) return fail('Escribe el nombre');
+        if (pocket && o.goalDate && !(o.goal > 0)) return fail('Escribe también cuánto quieres reunir');
+        if (pocket && o.goalDate && o.goalDate <= today() && o.goalDate !== (a || {}).goalDate) return fail('Elige una fecha que venga');
         const n = Object.assign({}, a || {}, { id: a ? a.id : 'a_' + C.uid(), name: o.name, icon: o.icon || (pocket ? '👝' : '🏦'), kind: pocket ? 'pocket' : o.kind, locked: o.locked, updated: Date.now() });
-        if (pocket) { n.parent = o.parent; n.goal = o.goal || 0; }
+        if (pocket) { n.parent = o.parent; n.goal = o.goal || 0; n.goalDate = o.goalDate || null; }
         n.opening = a ? o.opening : pocket ? (o.source === 'had' ? o.amount : 0) : o.opening;
         const i = S.accounts.findIndex(x => x.id === n.id); if (i >= 0) S.accounts[i] = n; else S.accounts.push(n);
         if (!a && pocket && o.source === 'move' && o.amount > 0) S.tx.push({ id: C.uid(), type: 'transfer', date: today(), amount: o.amount, account: o.parent, to: n.id, note: 'Nuevo bolsillo', updated: Date.now() });
@@ -887,6 +895,53 @@
       onDelete: a ? () => { a.deleted = true; a.updated = Date.now(); } : null,
       deleteBlock: a ? () => C.closeAccountBlocker(S, a.id) : null, after: accountsSheet
     });
+  }
+  // ---------- alcancías ----------
+  const goalDay = d => dayLabel(d) + (d.slice(0, 4) === today().slice(0, 4) ? '' : ' de ' + d.slice(0, 4));
+  const goalMsg = g => `🎉 ¡Llegaste a la meta de ${g.acc.name}!`;
+  function goalPlan(g) {
+    if (g.done) return '🎉 ¡Meta cumplida!';
+    if (g.late) return `Faltan ${M(g.left)}. Ya pasó la fecha: toca para poner otra`;
+    if (!g.by) return `Te faltan <b>${M(g.left)}</b>`;
+    return `Te faltan <b>${M(g.left)}</b> para el ${goalDay(g.by)}${g.weeks > 1 ? `: guarda <b>${M(g.perWeek)}</b> por semana` : ''}`;
+  }
+  function goalCards() {
+    const gs = C.goals(S, today()); if (!gs.length) return '';
+    return `<h3>Tus alcancías</h3>${gs.map(g => `<div class="card goal"><div class="row sp" data-act="editAcc" data-id="${g.acc.id}"><span class="ico">${esc(g.acc.icon || '👝')}</span><div class="grow"><div class="t">${esc(g.acc.name)}</div><div class="muted small">${M(g.balance)} de ${M(g.goal)}</div></div><b>${Math.floor(g.pct * 100)}%</b></div>
+      <div class="bar"><i style="width:${Math.floor(g.pct * 100)}%"></i></div>
+      <div class="row sp"><div class="grow small muted" data-act="editAcc" data-id="${g.acc.id}">${goalPlan(g)}</div>${g.done ? '' : `<button class="btn sm primary" data-act="savePocket" data-id="${g.acc.id}">Guardar</button>`}</div></div>`).join('')}`;
+  }
+  // Guardar en un bolsillo: cada monto rápido dice cómo queda el gasto diario antes de tocarlo.
+  // Van sin “$” para que se lean aunque los montos estén ocultos.
+  const QUICK_SAVE = [2000, 5000, 10000, 20000];
+  const saveAcc = id => accs().find(a => a.id === id && a.kind === 'pocket');
+  function saveEffect(i) {
+    if (!i.enough) return 'no te alcanza';
+    if (i.free < 0) return `<span class="miss">te faltarían ${M(-i.free)} para tus pagos</span>`;
+    return i.free === i.freeBefore ? 'tu gasto diario no cambia' : `te quedan ${M(i.perDay)} por día`;
+  }
+  function savePocketSheet(id) {
+    const a = saveAcc(id); if (!a) return;
+    const src = C.pocketSource(S, a), g = C.goalInfo(S, a, today()), u = C.upcoming(S, today()), has = C.balances(S)[src.id];
+    sheet(`<h2>${esc(a.icon || '👝')} Guardar en ${esc(a.name)}</h2><p class="muted small" style="margin-top:-4px">Sale de <b>${esc(src.name)}</b>, que tiene ${M(has)}. ${u.free < 0 ? `Hoy te faltan ${M(-u.free)} para tus pagos fijos.` : `Hoy puedes gastar ${M(u.perDay)} por día.`}</p>
+      ${g ? `<div class="card small">${goalPlan(g)}</div>` : ''}
+      <div class="g2 saveq">${QUICK_SAVE.map(n => { const i = C.saveImpact(S, a, n, today()); return `<button class="btn" data-act="saveQuick" data-id="${a.id}" data-v="${n}" ${i.enough ? '' : 'disabled'}><b>+${C.num(n)}</b><span>${saveEffect(i)}</span></button>`; }).join('')}</div>
+      <label class="fld"><span>Otro monto</span><input id="svamt" data-id="${a.id}" data-money inputmode="decimal" placeholder="0"></label>
+      <div id="svview" class="small muted"></div>
+      <button class="btn primary block" data-act="saveOther" data-id="${a.id}" style="margin-top:10px">Guardar</button>`);
+  }
+  function saveView(el) {
+    const a = saveAcc(el.dataset.id), n = parseM(el.value);
+    $('#svview').innerHTML = a && n > 0 ? 'Si lo guardas, ' + saveEffect(C.saveImpact(S, a, n, today())) + '.' : '';
+  }
+  function savePocket(id, n) {
+    const a = saveAcc(id); if (!a) return;
+    if (!(n > 0)) return toast('Escribe el monto');
+    const i = C.saveImpact(S, a, n, today());
+    if (!i.enough) return toast(`En ${C.pocketSource(S, a).name} solo tienes ${M(i.has)}`);
+    const t = C.saveTx(S, a, n, today());
+    S.tx.push(t); closeSheet(); save();
+    toast(i.reached ? goalMsg(i.goal) : `${a.icon || '👝'} ${a.name}: ${M(C.balances(S)[a.id])}`, { label: 'Deshacer', fn: () => { const x = S.tx.find(y => y.id === t.id); if (x) { x.deleted = true; x.updated = Date.now(); save(); } } });
   }
   function settingsSheet() {
     form({
@@ -1229,6 +1284,7 @@
     selStart: () => { mv.cat.sel = new Set(); redrawList(); }, selCancel: () => { mv.cat.sel = null; mv.cat.to = ''; redrawList(); },
     selAll: () => { const v = mv.cat, every = v.shown.every(id => v.sel.has(id)); v.shown.forEach(id => every ? v.sel.delete(id) : v.sel.add(id)); redrawList(); },
     selTx: d => { const s = mv.cat.sel; if (!s.delete(d.id)) s.add(d.id); redrawList(); }, selMove,
+    savePocket: d => savePocketSheet(d.id), saveQuick: d => savePocket(d.id, Number(d.v)), saveOther: d => savePocket(d.id, parseM($('#svamt').value)),
     nextPay: nextPaySheet, nextPaySave, nextPayAuto: () => setNextPay(null),
     notes: notesSheet, notesApply, notePick: d => { sug[d.i].on = !sug[d.i].on; drawNotes(); },
     usePocket: d => {
@@ -1316,6 +1372,7 @@
     const el = e.target;
     if (el.matches('[data-money]')) el.value = typedMoney(el, e.inputType || '', e.data);
     if (el.id === 'npdate') { $('#npview').innerHTML = nextPayView(el.value); return; }
+    if (el.id === 'svamt') return saveView(el);
     if (el.id === 'mvq') { mv.q = el.value; $('#mvres').innerHTML = listResults(); return; }
     if (el.dataset.cu) return cuDiff(el.dataset.cu);
     if (el.dataset.sim) { sim[el.dataset.sim] = parseM(el.value); return simDraw(); }

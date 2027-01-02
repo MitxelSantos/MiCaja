@@ -110,6 +110,8 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 ## Bolsillos, deudas, pagos fijos y ciclo
 - **Bolsillos:** **Configurar → Bolsillos → ＋ Agregar**. Eliges de qué cuenta es, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
+- **Alcancías:** un bolsillo con **Meta** aparece en **Plan → Tus alcancías** con su barra y lo que falta. Si le pones **fecha**, te dice cuánto guardar por semana. Para una alcancía física, elige **Efectivo** en "¿En qué cuenta está?".
+- **Guardar en un bolsillo:** toca **Guardar** (en Plan o en Configurar → Bolsillos) y un monto. Cada botón dice antes cuánto te quedaría por día. Se puede deshacer, y no deja guardar más de lo que hay en la cuenta.
 - **Deudas:** **Configurar → Deudas → ＋ Agregar**. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** **Configurar → Pagos fijos → ＋ Agregar**.
 - **Fijo que ya habías pagado** antes de anotar tus saldos: toca **Pagar** y marca **Ya está descontado de mi saldo**.
