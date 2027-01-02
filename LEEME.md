@@ -89,6 +89,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 
 - **Libre** = lo disponible hoy menos los pagos fijos pendientes del ciclo. Lo que ya está apartado en un bolsillo para un pago no se descuenta otra vez.
 - **Próximo salario:** si no te pagan en fecha fija, toca **Próximo salario · cambiar** y pon cuándo lo esperas. Cambia el fin del ciclo, los pagos que caben en él y cuánto puedes gastar por día. Al registrar el salario, la fecha vieja deja de usarse.
+- **Sin ingreso fijo:** si no sabes cuándo vuelve a entrar plata, toca esa misma línea, elige **Sin ingreso fijo** y la fecha hasta la que debe alcanzarte (hasta un año). Plan resta todos los pagos fijos hasta ese día, te dice cuánto puedes gastar y hasta cuándo dura la plata a tu ritmo de los últimos 30 días. Cada ingreso que registres mejora la cuenta. Cuando vuelvas a tener salario, cambia a **Espero un salario**.
 - No suma ingresos que todavía no llegan. Sin salario registrado, calcula hasta fin de mes.
 - Si en la cuenta de la que sale un pago no hay suficiente, te dice cuánto pasar.
 - Si ya apartaste la plata de un pago en un bolsillo con nombre parecido, te ofrece **Pagar desde ese bolsillo** para no descontarla dos veces.
@@ -99,6 +100,7 @@ Si habías llenado el asistente de una versión anterior, esos datos se conserva
 - **Bolsillos:** **Configurar → Bolsillos → ＋ Agregar**. Eliges de qué cuenta es, con meta opcional. Lo apartado cuenta en el total, pero no como disponible. Para quitar uno, primero saca la plata.
 - **Alcancías:** un bolsillo con **Meta** aparece en **Plan → Tus alcancías** con su barra y lo que falta. Si le pones **fecha**, te dice cuánto guardar por semana. Para una alcancía física, elige **Efectivo** en "¿En qué cuenta está?".
 - **Guardar en un bolsillo:** toca **Guardar** (en Plan o en Configurar → Bolsillos) y un monto. Cada botón dice antes cuánto te quedaría por día. Se puede deshacer, y no deja guardar más de lo que hay en la cuenta.
+- **Apartar al recibir plata:** al registrar **Salario** u **Honorarios**, la app propone cuánto pasar a cada bolsillo: los fijos que salen de un bolsillo, los pagos que no son de cada mes y tus metas con fecha. Cambia los montos, déjalos en 0 o toca **Ahora no**. Con otros ingresos, el aviso trae el botón **Apartar**. Se puede deshacer.
 - **Deudas:** **Configurar → Deudas → ＋ Agregar**. Si le pones día de pago, aparece también en los pagos fijos.
 - **Pagos fijos:** **Configurar → Pagos fijos → ＋ Agregar**.
 - **Pagos que no son de cada mes** (SOAT, tecnomecánica, matrículas, impuestos): al agregarlo, en **¿Cada cuánto?** elige cada 2, 3 o 6 meses, o cada año, y pon la fecha del próximo vencimiento. En **Plan → No son de cada mes** ves cuánto guardar al mes. **Crear su alcancía** abre un bolsillo para ese pago, con su monto y su fecha; al pagarlo, empieza de nuevo para el siguiente. Te avisa en **Hoy** 30 días antes. Si cambia el precio o la fecha, edita el pago.

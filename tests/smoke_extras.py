@@ -1317,6 +1317,76 @@ def test_pagos_anuales(p, browsers, url):
     ctx.close()
 
 
+def test_sin_ingreso_fijo_y_apartar(p, browsers, url):
+    ctx = iphone(p, browsers["webkit"], service_workers="block")
+    page = ctx.new_page()
+    errors = watch(page)
+    page.goto(url)
+    setup(page, bank="1000000", cash="0")
+    create(page, "rec")
+    page.fill("#gform [name=name]", "Internet")
+    page.fill("#gform [name=amount]", "100000")
+    page.fill("#gform [name=day]", page.evaluate("String(Number(Core.addDays(Core.todayStr(), 10).slice(8)))"))  # 3 veces en 3 meses
+    page.click("[data-act=formSave]")
+    page.click("#sheet [data-act=cfgAdd]")
+    page.fill("#gform [name=name]", "Seguro moto")
+    page.fill("#gform [name=amount]", "400000")
+    page.select_option("#gform [name=every]", "12")
+    page.fill("#gform [name=nextDate]", page.evaluate("Core.addDays(Core.todayStr(), 300)"))
+    page.click("[data-act=formSave]")
+    close_sheet(page)
+
+    # elegir hasta cuándo debe alcanzar
+    page.tap("#tabbar [data-t=plan]")
+    page.locator(".payline").tap()
+    page.locator("[data-act=untilPick]", has_text="3 meses").tap()
+    expect(page.locator("#utview")).to_contain_text("$300.000")
+    page.locator("[data-act=untilSave]").tap()
+    expect(page.locator(".payline")).to_contain_text("Sin ingreso fijo")
+    expect(page.locator(".card.free")).to_contain_text("Pagos fijos pendientes−$300.000")
+    expect(page.locator("#rest")).to_contain_text("Después")
+    page.tap("#tabbar [data-t=home]")
+    expect(page.locator(".salary")).to_have_count(0)
+
+    # un ingreso pequeño solo ofrece apartar; el salario lo propone de una vez
+    def income(amount, source):
+        page.click("#tabbar [data-act=new]")
+        page.click("[data-act=txType][data-k=income]")
+        page.fill(".amountin", amount)
+        page.click(f"[data-act=pickSource][data-v='{source}']")
+        page.click("[data-act=txSave]")
+
+    income("20000", "Otro ingreso")
+    expect(page.locator("#sheet")).to_have_count(0)
+    expect(page.locator("#toast")).to_contain_text("Apartar")
+    income("2000000", "Salario")
+    row = page.locator(".asrow", has_text="Seguro moto")
+    expect(row).to_be_visible()
+    assert page.evaluate("() => { const e = document.querySelector('#sheet .panel'); return e.scrollWidth <= e.clientWidth }"), "se sale de la pantalla"
+    row.locator("input").fill("99000000")
+    expect(page.locator("#asview")).to_contain_text("hay $3.020.000")
+    page.locator("[data-act=asideSave]").tap()
+    expect(page.locator("#sheet")).to_have_count(1)  # no deja apartar más de lo que hay
+    row.locator("input").fill("150000")
+    expect(page.locator("#asview")).to_contain_text("por día")
+    page.locator("[data-act=asideSave]").tap()
+    expect(page.locator("#toast")).to_contain_text("Apartaste $150.000")
+    page.tap("#tabbar [data-t=plan]")
+    expect(page.locator(".card.far")).to_contain_text("Llevas $150.000")
+    page.locator("#toast [data-act=toastAct]").tap()
+    expect(page.locator(".card.far")).to_contain_text("Llevas $0")
+
+    # volver al ciclo
+    page.locator(".payline").tap()
+    page.locator("[data-act=payMode][data-k=salary]").tap()
+    expect(page.locator("#npdate")).to_be_visible()
+    page.locator("[data-act=payMode][data-k=until]").tap()
+    page.locator("[data-act=untilOff]").tap()
+    expect(page.locator(".payline")).to_contain_text("Próximo salario")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_aviso_de_hasta_cuando_alcanza(p, browsers, url):
     ctx = iphone(p, browsers["webkit"], service_workers="block")
     page = ctx.new_page()
@@ -1613,6 +1683,6 @@ def test_detalles_y_clasificar_varios(p, browsers, url):
     ctx.close()
 
 
-TESTS = [test_pagos_anuales, test_pagos_atrasados_por_mes, test_aviso_de_hasta_cuando_alcanza, test_drive_sube_lo_registrado_mientras_sincroniza, test_alcancias, test_registro_de_errores_cabe_en_la_pantalla, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
+TESTS = [test_sin_ingreso_fijo_y_apartar, test_pagos_anuales, test_pagos_atrasados_por_mes, test_aviso_de_hasta_cuando_alcanza, test_drive_sube_lo_registrado_mientras_sincroniza, test_alcancias, test_registro_de_errores_cabe_en_la_pantalla, test_nota_salario_iconos_y_deuda_sin_saldo, test_cuadre_bolsillo_y_notas, test_filas_se_abren_con_el_dedo, test_detalles_y_clasificar_varios,test_simulador_de_deudas, test_centavos, test_atras_cierra_la_ventana, test_politica_de_seguridad, test_respaldo_con_fotos, test_dos_copias_abiertas_no_se_pisan, test_ajuste_de_cuadre_y_buscador, test_android_ofrece_instalar, test_drive_sin_conexion, test_boton_mas_solo_registra, test_configurar_crea_todo, test_plan_dice_si_alcanza, test_apariencia, test_fijo_ya_pagado_no_descuenta, test_ojo_oculta_los_montos, test_agregar_bolsillo_desde_el_boton_mas, test_bienvenida_en_safari_pide_instalar, test_bienvenida_con_google_en_la_app_instalada, test_agregar_deuda_despues, test_asistente_generico, test_bolsillos, test_salario_arranca_el_ciclo, test_renueva_datos_de_fabrica_sin_usar,
          test_drive_sincroniza_y_recupera, test_drive_por_redireccion, test_historial_y_graficos,
          test_importar_extracto, test_bloqueo_con_pin, test_face_id, test_respaldo_recordatorios_y_repetir]

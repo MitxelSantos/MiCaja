@@ -215,13 +215,14 @@ svg.chart .dot-out{fill:var(--c-out);stroke:var(--card);stroke-width:2}
 .perday{font-size:14.5px;margin-bottom:6px}
 .payline{display:block;width:100%;text-align:left;font:inherit;font-size:13.5px;color:inherit;background:var(--chip);border:0;border-radius:12px;padding:9px 12px;margin:4px 0 8px}
 .rowcard .bad{color:var(--dg)}.rowcard .good{color:var(--ok)}
+.asrow input{width:118px;flex:none;text-align:right}.asrow .s,.asrow .t{white-space:normal}
 .sug{margin-top:-4px}.sug .chipb{border-color:var(--ac)}
 .free .prog+.bar{margin-bottom:10px}
 /* alcancías */
 .goal .ico{font-size:24px}.goal .t{font-weight:700}.goal .bar{margin:10px 0}.goal .small b{color:var(--ink)}
 .item .btn.save{margin-top:6px}.item .amt{text-align:right}.item .s.plan{white-space:normal}
 .saveq{margin-bottom:12px}.saveq .btn{padding:12px 8px}.saveq b,.saveq span{display:block}.saveq b{font-size:17px}
-.saveq span{font-size:12px;font-weight:500;color:var(--mut);margin-top:2px}.saveq .miss,#svview .miss{color:var(--dg)}
+.saveq span{font-size:12px;font-weight:500;color:var(--mut);margin-top:2px}.saveq .miss,#svview .miss,#asview .miss{color:var(--dg)}
 .calc{border-top:1px solid var(--line);margin:10px 0 8px;padding-top:8px;font-size:14px}
 .calc div{display:flex;justify-content:space-between;padding:2px 0}.calc span{color:var(--mut)}
 #simout .calc{border-top:0;margin-top:0;padding-top:0}

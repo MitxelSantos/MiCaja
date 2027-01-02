@@ -38,6 +38,7 @@ Un solo objeto con listas de registros: `accounts` (cuentas y bolsillos), `categ
 - Nada se borra de verdad: se marca con `deleted`, para que el borrado también se sincronice.
 - Los saldos no se guardan: se calculan desde el saldo inicial y los movimientos.
 - Un pago fijo cubre un mes, no un ciclo: el movimiento lleva `recId` y `month` ("2026-12"). Los pagos viejos no traen `month` y se deduce de la fecha (`guessMonth`). En el pago fijo, `skip` son los meses que no hay que pedir y `since`, desde cuándo existe. Si no es mensual, `every` dice cada cuántos meses y `from`, el mes del que se cuenta.
+- `settings.until` es el modo sin ingreso fijo: el plan (`upcoming`) llega hasta esa fecha. El ciclo (`cycleOf`) sigue igual para el historial.
 - Una categoría con `parent` es un detalle de otra. Un bolsillo con `goal` es una alcancía.
 
 ### Reglas del proyecto

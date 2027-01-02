@@ -232,7 +232,7 @@
   // ---------- Hoy: cómo estoy ahora ----------
   function viewHome() {
     const t = today(), tot = C.totals(S), ov = C.debtOverall(S), al = C.alerts(S, t), cy = C.cycleOf(S, t);
-    const pend = C.obligations(S, t).filter(o => o.status !== 'paid');
+    const pend = C.upcoming(S, t).items;
     const todays = C.live(S).filter(x => x.date === t).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6);
     const dp = Math.round((ov.progress || 0) * 100);
     const dayN = C.diffDays(cy.start, t) + 1;
@@ -251,7 +251,7 @@
     <div class="card hero"><button class="eye" data-act="toggleHide" aria-label="${masked() ? 'Mostrar montos' : 'Ocultar montos'}">${masked() ? '🙈' : '👁️'}</button><div class="lbl">Saldo actual total</div><div class="big money">${M(tot.total)}</div>
       <div class="avail">Disponible <b>${M(tot.available)}</b></div>
       <div class="sub n${chips.length}" data-act="accounts">${chips.map(([l, v]) => `<div class="chip">${l}<b>${v}</b></div>`).join('')}</div></div>
-    ${S.setupDone && !C.cycleSummary(S, t).income ? `<button class="card rowcard salary" data-act="newSalary"><span class="e">💰</span><span class="grow"><b>¿Ya te pagaron?</b><span class="muted small">Registra tu salario cuando llegue${S.settings.payday ? '.' : ': ese día arranca tu ciclo.'}</span></span></button>` : ''}
+    ${S.setupDone && !C.planUntil(S, t) && !C.cycleSummary(S, t).income ? `<button class="card rowcard salary" data-act="newSalary"><span class="e">💰</span><span class="grow"><b>¿Ya te pagaron?</b><span class="muted small">Registra tu salario cuando llegue${S.settings.payday ? '.' : ': ese día arranca tu ciclo.'}</span></span></button>` : ''}
     ${debtCard}
     ${urgent.length || infos.length ? '<h3>Para hoy</h3>' : ''}
     ${urgent.map(a => `<div class="alert ${a.level}"><span>${a.level === 'danger' ? '🚨' : '⚠️'}</span><span>${esc(a.msg)}</span></div>`).join('')}
@@ -400,31 +400,59 @@
 
   // ---------- Plan: ¿me alcanza? ----------
   function viewPlan() {
-    const cy = C.cycleOf(S, today());
-    return `<div class="hdr"><div><h1>Plan</h1><div class="muted small">${C.fdate(cy.start)} → ${C.fdate(cy.end)}</div></div>${syncPill()}</div>
+    const cy = C.cycleOf(S, today()), hz = C.planUntil(S, today());
+    return `<div class="hdr"><div><h1>Plan</h1><div class="muted small">${hz ? `hoy → ${goalDay(hz)}` : `${C.fdate(cy.start)} → ${C.fdate(cy.end)}`}</div></div>${syncPill()}</div>
     ${seg([['next', 'Lo que viene'], ['debts', 'Deudas']], planTab, 'planTab')}
     ${planTab === 'debts' ? viewDebts() : viewNext()}`;
   }
   function payLine() {
-    const np = C.nextPay(S, today()); if (!np) return '';
-    return `<button class="payline" data-act="nextPay">💰 ${np.late ? '<b>¿Se demoró tu salario?</b> Pon la nueva fecha' : `Próximo salario: <b>${C.fdate(np.date)}</b> ${np.planned ? '' : '(estimado)'} · cambiar`} ›</button>`;
+    const np = C.nextPay(S, today()), hz = C.planUntil(S, today());
+    const txt = hz ? `🧭 Sin ingreso fijo: debe alcanzarte hasta el <b>${goalDay(hz)}</b> · cambiar`
+      : S.settings.until ? '🧭 <b>Ya pasó la fecha que pusiste.</b> Elige hasta cuándo debe alcanzarte'
+      : !np ? '🧭 ¿Sin ingreso fijo? Elige hasta cuándo debe alcanzarte'
+      : np.late ? '💰 <b>¿Se demoró tu salario?</b> Pon la nueva fecha' : `💰 Próximo salario: <b>${C.fdate(np.date)}</b> ${np.planned ? '' : '(estimado)'} · cambiar`;
+    return `<button class="payline" data-act="nextPay">${txt} ›</button>`;
   }
-  // Fecha en que se espera el salario: mueve el fin del ciclo y con él lo que se puede gastar por día.
-  function nextPaySheet() {
-    const np = C.nextPay(S, today()); if (!np) return;
-    sheet(`<h2>¿Cuándo esperas tu próximo salario?</h2><p class="muted small" style="margin-top:-4px">Si no tiene fecha fija, pon la más tarde que creas posible: así no te quedas corto si se demora.</p>
-      <label class="fld"><span>Fecha</span><input type="date" id="npdate" value="${np.late ? '' : np.date}" min="${C.addDays(today(), 1)}" max="${np.max}"></label>
+  // Hasta cuándo debe alcanzar la plata: el próximo salario o, sin ingreso fijo, la fecha que la persona elija.
+  const AHEAD = [1, 2, 3, 6], ahead = n => { const p = C.parse(today()); return C.mkDate(p.y, p.m + n, p.d); };
+  function nextPaySheet(mode) {
+    const np = C.nextPay(S, today()), old = S.settings.until;
+    const open = mode ? mode === 'until' : !!old || !np;
+    const head = `<h2>¿Hasta cuándo debe alcanzarte la plata?</h2>${np ? seg([['salary', 'Espero un salario'], ['until', 'Sin ingreso fijo']], open ? 'until' : 'salary', 'payMode') : ''}`;
+    if (open) {
+      const d = C.planUntil(S, today()) || ahead(2);
+      return void sheet(`${head}<p class="muted small">Plan resta todos tus pagos fijos hasta ese día y te dice cuánto puedes gastar. Cada ingreso que registres mejora la cuenta.</p>
+        <div class="fld"><div class="pills">${AHEAD.map(n => `<button type="button" class="chipb" data-act="untilPick" data-v="${ahead(n)}">${n} ${n === 1 ? 'mes' : 'meses'}</button>`).join('')}</div></div>
+        <label class="fld"><span>Fecha</span><input type="date" id="utdate" value="${d}" min="${C.addDays(today(), 1)}" max="${C.addDays(today(), 365)}"></label>
+        <div id="utview">${untilView(d)}</div>
+        <button class="btn primary block" data-act="untilSave">Guardar</button>
+        ${old ? '<button class="btn ghost block" data-act="untilOff" style="margin-top:8px">Volver a planear por ciclo</button>' : ''}`);
+    }
+    sheet(`${head}<p class="muted small">Si no tiene fecha fija, pon la más tarde que creas posible: así no te quedas corto si se demora.</p>
+      <label class="fld"><span>¿Cuándo esperas tu próximo salario?</span><input type="date" id="npdate" value="${np.late ? '' : np.date}" min="${C.addDays(today(), 1)}" max="${np.max}"></label>
       <div id="npview">${nextPayView(np.late ? '' : np.date)}</div>
       <button class="btn primary block" data-act="nextPaySave">Guardar</button>
       ${np.planned ? '<button class="btn ghost block" data-act="nextPayAuto" style="margin-top:8px">Volver a la fecha estimada</button>' : ''}`);
   }
+  const withPlan = o => Object.assign({}, S, { settings: Object.assign({}, S.settings, o) });
+  const untilOk = d => !!d && d > today() && d <= C.addDays(today(), 365);
+  function untilView(d) {
+    if (!untilOk(d)) return '';
+    const s = withPlan({ until: d }), u = C.upcoming(s, today()), rw = C.runway(s, today());
+    return `<div class="card"><div class="small muted">Hasta ese día (${u.daysLeft} días) tus pagos fijos suman ${M(u.pending)}</div>${u.free < 0 ? `Con lo que tienes hoy te faltarían <b>${M(-u.free)}</b> para pagarlos.` : `Podrías gastar unos <b>${M(u.perDay)}</b> por día.`}${rw ? `<div class="small muted" style="margin-top:6px">Gastando ${M(Math.round(rw.daily))} al día, como vienes, ${rw.last < today() ? 'la plata se acaba hoy' : `la plata te dura hasta el ${goalDay(rw.last)}${rw.last >= C.addDays(today(), 365) ? ' o más' : ''}`}.</div>` : ''}</div>`;
+  }
+  function setUntil(d) { S.settings = Object.assign({}, S.settings, { until: d, updated: Date.now() }); closeSheet(); save(); }
+  function untilSave() {
+    const d = $('#utdate').value; if (!untilOk(d)) return toast('Elige una fecha que venga, máximo dentro de un año');
+    setUntil(d); toast('Plan hasta el ' + goalDay(d) + ' ✓');
+  }
   const nextPayOk = d => { const np = C.nextPay(S, today()); return !!np && !!d && d > today() && d >= np.min && d <= np.max; };
   function nextPayView(d) {
     if (!nextPayOk(d)) return '';
-    const u = C.upcoming(Object.assign({}, S, { settings: Object.assign({}, S.settings, { nextPay: d }) }), today());
+    const u = C.upcoming(withPlan({ nextPay: d, until: null }), today());
     return `<div class="card"><div class="small muted">Hasta ese día (${u.daysLeft} ${u.daysLeft === 1 ? 'día' : 'días'})</div>${u.free < 0 ? `Te faltarían <b>${M(-u.free)}</b> para tus pagos fijos.` : `Podrías gastar unos <b>${M(u.perDay)}</b> por día.`}</div>`;
   }
-  function setNextPay(d) { S.settings = Object.assign({}, S.settings, { nextPay: d, updated: Date.now() }); closeSheet(); save(); }
+  function setNextPay(d) { S.settings = Object.assign({}, S.settings, { nextPay: d, until: null, updated: Date.now() }); closeSheet(); save(); }
   function nextPaySave() {
     const d = $('#npdate').value, np = C.nextPay(S, today());
     if (!nextPayOk(d)) return toast(d && np && d > np.max ? 'Esa fecha está muy lejos: máximo ' + C.fdate(np.max) : 'Elige una fecha que venga, al menos 20 días después de tu último salario');
@@ -435,9 +463,9 @@
     const rw = C.runway(S, today());
     const big = pr.big.count ? `${pr.big.count === 1 ? 'Un gasto grande' : pr.big.count + ' gastos grandes'} (${M(pr.big.amount)}) no se ${pr.big.count === 1 ? 'cuenta' : 'cuentan'} como ritmo diario.` : '';
     const head = !rw ? '' : rw.days < 1 ? 'A este ritmo tu plata libre <span class="bad">se acaba hoy</span>'
-      : rw.short ? `A este ritmo tu plata libre alcanza hasta el <span class="bad">${C.fdate(rw.until)}</span>`
+      : rw.short ? `${rw.open ? 'Con tus pagos fijos y este ritmo, la plata te dura hasta el' : 'A este ritmo tu plata libre alcanza hasta el'} <span class="bad">${C.fdate(rw.until)}</span>`
       : `A este ritmo llegas al ${C.fdate(rw.end)} y te quedan <span class="good">${M(rw.left)}</span>`;
-    const lines = [rw ? `Gastas unos ${M(Math.round(rw.daily))} al día${rw.short ? `; para llegar al ${C.fdate(rw.end)}, máximo ${M(rw.perDay)}` : ''}.` : '', rw ? big : '',
+    const lines = [rw ? `Gastas unos ${M(Math.round(rw.daily))} al día${rw.short && rw.perDay ? `; para llegar al ${C.fdate(rw.end)}, máximo ${M(rw.perDay)}` : ''}.` : '', rw ? big : '',
       pr.goal ? `Ahorro del ciclo, contando lo apartado: ${M(pr.projectedSavings)} de tu meta de ${M(pr.goal)}.` : ''].filter(Boolean);
     if (!lines.length) return '';
     return `<button class="card rowcard" id="pace" data-act="settings"><span class="e">${rw && rw.short ? '⏳' : '🐖'}</span><span class="grow"><b>${head || 'Tu meta de ahorro'}</b><span class="muted small">${lines.join('<br>')}</span></span><span class="chev">›</span></button>`;
@@ -446,32 +474,35 @@
     const t = today(), u = C.upcoming(S, t), pr = C.projection(S, t), short1 = u.free < 0;
     const rec = C.act(S.recurring), on = rec.filter(r => r.active !== false && !C.settled(S, r));
     const later = on.filter(r => !(r.every > 1) && !u.items.some(o => o.rec.id === r.id) && !u.paid.some(o => o.rec.id === r.id));
-    const far = C.spaced(S, t).filter(x => !u.items.some(o => o.rec.id === x.rec.id && o.month === x.month));
+    const hz = C.planUntil(S, t), isNear = o => !hz || o.daysTo <= 31; // varios meses: lo de después va plegado
+    const far = C.spaced(S, t).filter(x => !u.items.some(o => o.rec.id === x.rec.id && o.month === x.month && isNear(o)));
     // una sola recomendación, la más urgente
     const first = short1 ? u.items.find(i => i.after < 0) : u.items.find(i => i.missing > 0);
     const advice = !first ? '' : short1
       ? `No alcanza desde <strong>${esc(first.rec.name)}</strong> (${C.fdate(first.due)}). Revisa qué puede esperar.`
       : `En <strong>${esc(C.accName(S, first.rec.account))}</strong> faltan ${M(first.missing)} para ${esc(first.rec.name)}: pásalos antes del ${C.fdate(first.due)}.`;
-    const items = u.items.map(o => `<div class="step ${o.status}${o.after < 0 ? ' short' : ''}"><div class="row">
+    const step = o => `<div class="step ${o.status}${o.after < 0 ? ' short' : ''}"><div class="row">
         <div class="grow" data-act="editRec" data-id="${o.rec.id}"><div class="t">${esc(o.rec.name)}</div><div class="s">${o.status === 'overdue' ? 'vencido · ' : ''}${C.fdate(o.due)} · ${esc(C.accName(S, o.rec.account))}</div></div>
         <div class="amt">${M(o.amount)}</div><button class="btn sm primary" data-act="pay" data-id="${o.rec.id}" data-m="${o.month}">Pagar</button></div>
-        <div class="after">${o.after < 0 ? `Faltan <b>${M(-o.after)}</b>` : `Te quedan <b>${M(o.after)}</b>`}${o.covered ? ' · ya apartado ' + M(o.covered) : ''}${o.missing ? ` · <span class="miss">en la cuenta faltan ${M(o.missing)}</span>` : ''}</div>${o.pocket ? `<div class="after">Ya tienes esa plata en el bolsillo <b>${esc(C.accName(S, o.pocket))}</b> y se está descontando dos veces. <button class="btn sm" data-act="usePocket" data-id="${o.rec.id}" data-p="${o.pocket}">Pagar desde ese bolsillo</button></div>` : ''}</div>`).join('');
+        <div class="after">${o.after < 0 ? `Faltan <b>${M(-o.after)}</b>` : `Te quedan <b>${M(o.after)}</b>`}${o.covered ? ' · ya apartado ' + M(o.covered) : ''}${o.missing ? ` · <span class="miss">en la cuenta faltan ${M(o.missing)}</span>` : ''}</div>${o.pocket ? `<div class="after">Ya tienes esa plata en el bolsillo <b>${esc(C.accName(S, o.pocket))}</b> y se está descontando dos veces. <button class="btn sm" data-act="usePocket" data-id="${o.rec.id}" data-p="${o.pocket}">Pagar desde ese bolsillo</button></div>` : ''}</div>`;
+    const items = u.items.filter(isNear).map(step).join(''), rest = u.items.filter(o => !isNear(o));
     const empty = on.length ? '<div class="empty">Sin pagos pendientes este ciclo 🎉</div>'
       : '<div class="empty">Agrega tus pagos fijos y verás cuánto te queda libre después de cada uno.<br><button class="btn sm" data-act="goCfg" data-k="rec" style="margin-top:10px">Agregar en Configurar</button></div>';
     return `<div class="card free ${short1 ? 'neg' : ''}">
-      <div class="lbl">${short1 ? 'Te faltan para cubrir tus pagos' : 'Te queda libre'} hasta el ${C.fdate(u.cycle.end)}</div>
+      <div class="lbl">${short1 ? 'Te faltan para cubrir tus pagos' : 'Te queda libre'} hasta el ${hz ? goalDay(hz) : C.fdate(u.end)}</div>
       <div class="total money">${M(Math.abs(u.free))}</div>
       ${short1 ? '' : `<div class="perday">≈ <b>${M(u.perDay)}</b> por día · ${u.daysLeft} ${u.daysLeft === 1 ? 'día' : 'días'}</div>`}
       ${payLine()}
       <div class="calc"><div><span>Disponible hoy</span><b>${M(u.available)}</b></div><div><span>Pagos fijos pendientes</span><b>−${M(u.pending)}</b></div>${u.reserved ? `<div><span>Ya apartado en bolsillos</span><b>+${M(u.reserved)}</b></div>` : ''}</div>
-      <div class="small muted">Solo cuenta lo registrado; no suma ingresos que no han llegado.${salaried() ? '' : ' Sin salario registrado, calculo hasta fin de mes.'}</div></div>
+      <div class="small muted">Solo cuenta lo registrado; no suma ingresos que no han llegado.${salaried() || hz ? '' : ' Sin salario registrado, calculo hasta fin de mes.'}</div></div>
     ${advice ? `<div class="alert ${short1 ? 'danger' : 'warn'}"><span>${short1 ? '🚨' : '💡'}</span><span>${advice}</span></div>` : ''}
-    <h3>Pagos que vienen</h3><div class="card">${items || empty}</div>
+    <h3>Pagos que vienen</h3><div class="card">${items || (rest.length ? '<div class="empty">Nada en los próximos 31 días.</div>' : empty)}</div>
+    ${rest.length ? `<details class="card" id="rest"><summary>Después, hasta el ${goalDay(u.end)} (${rest.length}) · ${M(C.sum(rest, o => o.amount))}</summary>${rest.map(step).join('')}</details>` : ''}
     ${later.length ? `<h3>Desde el próximo ciclo</h3><div class="card">${later.map(r => `<div class="item wrap" data-act="editRec" data-id="${r.id}"><span class="dot pending"></span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">día ${r.day} · ${esc(C.accName(S, r.account))}</div></div><div class="amt">${M(r.amount)}</div></div>`).join('')}</div>` : ''}
     ${farCards(far)}
     ${u.paid.length ? `<details class="card"><summary>Ya pagados (${u.paid.length})</summary>${u.paid.map(o => `<div class="item wrap" data-act="openTx" data-id="${o.paidTx.id}"><span class="dot paid"></span><div class="grow"><div class="t">${esc(o.rec.name)}</div><div class="s">${C.fdate(o.paidTx.date)} · el de ${C.monthName(o.month, o.rec.every > 1)}</div></div><div class="amt">${M(o.amount)}</div></div>`).join('')}</details>` : ''}
     ${goalCards(far.map(x => x.pocket))}
-    ${pr.income > 0 ? paceCard(pr) : ''}
+    ${pr.income > 0 || hz ? paceCard(pr) : ''}
     ${on.length ? '<button class="btn block" data-act="reminders">📅 Recordatorios en el Calendario</button>' : ''}
     ${rec.length ? link('goCfg', 'Agregar o cambiar pagos fijos', 'data-k="rec"') : ''}`;
   }
@@ -719,6 +750,13 @@
     if (d._cu) cuDone(d._cu);
     closeSheet(); save();
     if (goalNow && goalNow.done && !goalWas.done) return toast(goalMsg(goalNow));
+    if (!d.id && t.type === 'income') {
+      const rows = C.asideList(S, today(), t.account);
+      if (rows.some(r => r.amount > 0)) {
+        if (ASK_ASIDE.includes(t.cat)) return asideSheet(t, rows);
+        return toast(`Guardado · ${C.accName(S, t.account)} ${M(C.totals(S).byAccount[t.account])}`, { label: '👝 Apartar', fn: () => asideSheet(t, C.asideList(S, today(), t.account)) });
+      }
+    }
     const bal = C.totals(S).byAccount;
     const th = S.settings.receiptThreshold || 0;
     const needR = !t.receipt && th > 0 && t.amount >= th && t.account !== 'cash' && t.type !== 'income';
@@ -969,6 +1007,31 @@
     return `<h3>Tus alcancías</h3>${gs.map(g => `<div class="card goal"><div class="row sp" data-act="editAcc" data-id="${g.acc.id}"><span class="ico">${esc(g.acc.icon || '👝')}</span><div class="grow"><div class="t">${esc(g.acc.name)}</div><div class="muted small">${M(g.balance)} de ${M(g.goal)}</div></div><b>${Math.floor(g.pct * 100)}%</b></div>
       <div class="bar"><i style="width:${Math.floor(g.pct * 100)}%"></i></div>
       <div class="row sp"><div class="grow small muted" data-act="editAcc" data-id="${g.acc.id}">${goalPlan(g)}</div>${g.done ? '' : `<button class="btn sm primary" data-act="savePocket" data-id="${g.acc.id}">Guardar</button>`}</div></div>`).join('')}`;
+  }
+  // Al registrar un ingreso grande se propone apartar de una vez; con los demás, solo un botón en el aviso.
+  const ASK_ASIDE = ['Salario', 'Honorarios / extra'];
+  let aside = null;
+  function asideSheet(t, rows) {
+    aside = { from: t.account, rows };
+    const why = r => r.kind === 'fixed' ? `para el pago del ${goalDay(r.due)}` : `${r.due ? (r.kind === 'far' ? 'vence el ' : 'para el ') + goalDay(r.due) + ' · ' : ''}faltan ${M(r.left)}`;
+    sheet(`<h2>👝 ¿Apartamos de una vez?</h2><p class="muted small" style="margin-top:-4px">Ingreso guardado: ${M(t.amount)} en <b>${esc(C.accName(S, t.account))}</b>. Esto te propongo; cambia los montos o déjalos en 0.</p>
+      <div class="card" style="padding:4px 14px">${rows.map((r, i) => `<label class="item asrow"><div class="ico">${esc(r.icon || '👝')}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${why(r)}</div></div><input data-as="${i}" data-money inputmode="decimal" placeholder="0" aria-label="Cuánto apartar para ${esc(r.name)}" value="${fmtN(r.amount)}"></label>`).join('')}</div>
+      <div id="asview" class="small"></div>
+      <button class="btn primary block" data-act="asideSave" style="margin-top:10px">Apartar</button><button class="btn ghost block" data-act="asideNo" style="margin-top:8px">Ahora no</button>`);
+    asideDraw();
+  }
+  function asideDraw() {
+    const i = C.asideImpact(S, aside.rows, aside.from, today()), out = $('#asview'); if (!out) return;
+    out.innerHTML = !i.enough ? `<span class="miss">Son ${M(i.total)} y en ${esc(C.accName(S, aside.from))} hay ${M(i.has)}</span>`
+      : `Apartas <b>${M(i.total)}</b> · ${i.free < 0 ? `<span class="miss">te faltarían ${M(-i.free)} para tus pagos</span>` : `te quedan <b>${M(i.perDay)}</b> por día${i.perDay === i.perDayBefore ? ', igual que ahora' : ` (ahora ${M(i.perDayBefore)})`}`}`;
+  }
+  function asideSave() {
+    const i = C.asideImpact(S, aside.rows, aside.from, today());
+    if (!i.total) return toast('Escribe cuánto apartar o toca Ahora no');
+    if (!i.enough) return toast('No hay tanta plata en esa cuenta');
+    const ids = C.applyAside(S, aside.rows, aside.from, today()).map(t => t.id);
+    closeSheet(); save();
+    toast(`Apartaste ${M(i.total)} ✓`, { label: 'Deshacer', fn: () => { S.tx.filter(t => ids.includes(t.id)).forEach(t => { t.deleted = true; t.updated = Date.now(); }); save(); } });
   }
   // Guardar en un bolsillo: cada monto rápido dice cómo queda el gasto diario antes de tocarlo.
   // Van sin “$” para que se lean aunque los montos estén ocultos.
@@ -1356,7 +1419,8 @@
     selAll: () => { const v = mv.cat, every = v.shown.every(id => v.sel.has(id)); v.shown.forEach(id => every ? v.sel.delete(id) : v.sel.add(id)); redrawList(); },
     selTx: d => { const s = mv.cat.sel; if (!s.delete(d.id)) s.add(d.id); redrawList(); }, selMove,
     savePocket: d => savePocketSheet(d.id), saveQuick: d => savePocket(d.id, Number(d.v)), saveOther: d => savePocket(d.id, parseM($('#svamt').value)),
-    nextPay: nextPaySheet, nextPaySave, nextPayAuto: () => setNextPay(null),
+    nextPay: () => nextPaySheet(), payMode: d => nextPaySheet(d.k), untilSave, untilOff: () => setUntil(null), untilPick: d => { $('#utdate').value = d.v; $('#utview').innerHTML = untilView(d.v); },
+    asideSave, asideNo: () => closeSheet(), nextPaySave, nextPayAuto: () => setNextPay(null),
     notes: notesSheet, notesApply, notePick: d => { sug[d.i].on = !sug[d.i].on; drawNotes(); },
     usePocket: d => {
       const r = S.recurring.find(x => x.id === d.id), was = r.account, set = id => { r.account = id; r.updated = Date.now(); save(); };
@@ -1443,6 +1507,8 @@
     const el = e.target;
     if (el.matches('[data-money]')) el.value = typedMoney(el, e.inputType || '', e.data);
     if (el.id === 'npdate') { $('#npview').innerHTML = nextPayView(el.value); return; }
+    if (el.id === 'utdate') { $('#utview').innerHTML = untilView(el.value); return; }
+    if (el.dataset.as) { aside.rows[el.dataset.as].amount = parseM(el.value); return asideDraw(); }
     if (el.id === 'svamt') return saveView(el);
     if (el.id === 'mvq') { mv.q = el.value; $('#mvres').innerHTML = listResults(); return; }
     if (el.dataset.cu) return cuDiff(el.dataset.cu);
@@ -1459,6 +1525,7 @@
   document.addEventListener('change', async e => {
     const el = e.target;
     if (el.id === 'npdate') { $('#npview').innerHTML = nextPayView(el.value); return; }
+    if (el.id === 'utdate') { $('#utview').innerHTML = untilView(el.value); return; }
     if (el.id === 'mvto') { mv.cat.to = el.value; return; }
     if (el.id === 'gcid') { Sync.setClientId(el.value); return Sync.prepare(); }
     if (el.id === 'gmethod') { Sync.setMethod(el.value); Sync.prepare(); return; }

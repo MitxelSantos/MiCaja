@@ -698,6 +698,66 @@ t('pagos no mensuales: calendario, CSV, archivo para Claude y datos dañados', (
   s.recurring = [Object.assign(bad, { active: true, account: 'bank', amount: 5, name: 'x' })];
   assert.deepStrictEqual([Core.obligations(s, '2027-01-02'), Core.spaced(s, '2027-01-02')], [[], []]); // sin mes válido no se cobra cada mes
 });
+// Sin ingreso fijo: $1.000.000 en el banco, arriendo de 200.000 el día 5 y gasto de 10.000 diarios.
+function sinFijo(until) {
+  const s = base(); s.settings.payday = 0; s.settings.savingsGoal = 0; s.settings.expectedIncome = 0; s.settings.until = until; s.setupDate = '2027-01-07'; s.debts = [];
+  s.accounts.forEach(a => { a.opening = a.id === 'bank' ? 1100000 : 0; });
+  s.recurring = [{ id: 'arr', name: 'Arriendo', amount: 200000, day: 5, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: '2027-01-07', updated: 0 }];
+  s.tx = Array.from({ length: 10 }, (_, i) => tx({ type: 'expense', account: 'bank', amount: 10000, group: 'life', cat: 'otros', date: Core.addDays('2027-01-07', i) }));
+  return s;
+}
+t('sin ingreso fijo: el plan resta todos los pagos hasta la fecha elegida', () => {
+  const s = sinFijo('2027-03-31'), T = '2027-01-16', u = Core.upcoming(s, T);
+  assert.deepStrictEqual(u.items.map(i => i.due), ['2027-02-05', '2027-03-05']);
+  assert.deepStrictEqual([u.end, u.daysLeft, u.free, u.perDay], ['2027-03-31', 75, 600000, 8000]);
+  s.tx.push(tx({ type: 'income', cat: 'Otro ingreso', account: 'bank', amount: 75000, date: T }));
+  assert.strictEqual(Core.upcoming(s, T).perDay, 9000); // cualquier ingreso mejora la cuenta
+  assert.strictEqual(Core.obligations(s, T).length, 0, 'el ciclo no cambia');
+  s.settings.until = '2027-01-15'; // ya pasó: se vuelve al ciclo
+  assert.deepStrictEqual([Core.planUntil(s, T), Core.upcoming(s, T).end], [null, Core.cycleOf(s, T).end]);
+  assert.strictEqual(Core.sanitize({ settings: { until: 'x' } }).settings.until, undefined);
+});
+t('sin ingreso fijo: hasta qué día dura la plata pagando los fijos cuando vencen', () => {
+  const s = sinFijo('2027-03-31'), T = '2027-01-16', rw = Core.runway(s, T);
+  // 1.000.000 − 2 × 200.000 = 600.000 a 10.000 diarios: 60 días contando hoy
+  assert.deepStrictEqual([rw.daily, rw.last, rw.short, rw.days], [10000, '2027-03-16', true, 60]);
+  const a = Core.alerts(s, T).find(x => x.key === 'runway');
+  assert.ok(a.level === 'warn' && a.msg.includes('te dura hasta el mar 16 mar') && a.msg.includes('máximo $8.000'), a.msg);
+  s.accounts.find(x => x.id === 'bank').opening = 300000; // ni para los fijos
+  const b = Core.alerts(s, T).find(x => x.key === 'runway'); assert.ok(b.msg.includes('te faltan $200.000 para tus pagos fijos'), b.msg);
+  s.accounts.find(x => x.id === 'bank').opening = 5000000;
+  assert.strictEqual(Core.runway(s, T).short, false); assert.ok(!Core.alerts(s, T).some(x => x.key === 'runway' || x.key === 'savings'));
+  assert.ok(!Core.suggestion(s, T, true).includes('abonar'));
+  assert.ok(Core.exportAll(s, T).includes('## Plan sin ingreso fijo'));
+});
+t('sin ingreso fijo: el ritmo no se reinicia al cambiar de mes', () => {
+  const s = sinFijo('2027-03-31');
+  assert.strictEqual(Core.projection(s, '2027-02-01').daily, 100000 / 26); // del 7 de enero al 1 de febrero
+  s.settings.until = null; assert.strictEqual(Core.projection(s, '2027-02-01').elapsed, 1);
+});
+t('apartar al recibir plata: fijos con bolsillo, pagos anuales y metas, sin pasar de lo que hay', () => {
+  const s = sinFijo(), T = '2027-01-16', pocket = (id, o) => s.accounts.push(Object.assign({ id, name: id, kind: 'pocket', icon: '👝', parent: 'bank', locked: true, opening: 0, goal: 0 }, o));
+  s.tx.push(tx({ type: 'income', cat: 'Salario', account: 'bank', amount: 1000000, date: T }));
+  pocket('renta', { goal: 200000 }); s.recurring[0].account = 'renta';
+  pocket('viaje', { goal: 300000, goalDate: '2027-04-20' }); pocket('luego', { goal: 50000 });
+  s.recurring.push({ id: 'seg', name: 'Seguro', amount: 400000, every: 12, from: '2027-06', day: 10, account: 'bank', active: true, group: 'surv', cat: 'vivienda', since: '2027-01-07', updated: 0 });
+  const by = (rows, k) => rows.find(r => r.key === k), rows = Core.asideList(s, T, 'bank');
+  assert.deepStrictEqual(['renta', 'seg', 'viaje', 'luego'].map(k => [k, by(rows, k).kind, by(rows, k).amount]), [['renta', 'fixed', 200000], ['seg', 'far', 100000], ['viaje', 'goal', 100000], ['luego', 'goal', 0]]);
+  const i = Core.asideImpact(s, rows, 'bank', T);
+  assert.deepStrictEqual([i.total, i.enough, i.free, s.tx.length, s.accounts.filter(a => a.name === 'Seguro').length], [400000, true, Core.upcoming(s, T).free - 200000, 11, 0], 'calcular no guarda nada');
+  const before = Core.totals(s).total, made = Core.applyAside(s, rows, 'bank', T);
+  assert.deepStrictEqual([made.length, Core.totals(s).total], [3, before]);
+  assert.strictEqual(Core.spaced(s, T)[0].saved, 100000); // el anual estrenó su bolsillo
+  assert.ok(!Core.asideList(s, T, 'bank').some(r => r.key === 'renta'), 'lo ya apartado no se vuelve a proponer');
+  assert.ok(!Core.asideList(s, T, 'viaje').some(r => r.pocket === 'viaje'));
+  const poor = sinFijo(); poor.accounts.find(a => a.id === 'bank').opening = 150000; poor.recurring = [Object.assign({}, s.recurring[1], { account: 'bank' })];
+  assert.strictEqual(Core.asideList(poor, T, 'bank')[0].amount, 50000, 'no propone más de lo libre');
+});
+t('apartar sin ingreso fijo: la parte que toca hasta la fecha elegida', () => {
+  const s = sinFijo('2027-03-31'), T = '2027-01-16', seg = { id: 'seg', name: 'Seguro', amount: 300000, every: 12, from: '2027-06', day: 15, account: 'bank', active: true, since: '2027-01-07', updated: 0 };
+  s.recurring = [seg]; assert.strictEqual(Core.asideList(s, T, 'bank')[0].amount, 150000); // 75 de 150 días
+  seg.from = '2027-03'; assert.strictEqual(Core.asideList(s, T, 'bank')[0].amount, 300000); // vence antes: completo
+});
 t('comprobantes de un respaldo: solo imágenes en base64 con identificador propio', () => {
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:image/jpeg;base64,QUJD'), 'QUJD');
   assert.strictEqual(Core.receiptData('rc_abc1', 'data:application/octet-stream;base64,QUI='), 'QUI=');
